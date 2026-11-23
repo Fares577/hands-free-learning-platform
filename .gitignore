@@ -5,12 +5,23 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+
+# Local Supabase / application environment files
+.env
+.env.*
+!.env.example
+
+# Local Supabase runtime metadata and generated credentials
+/supabase/.temp/
+/supabase/.branches/
 lerna-debug.log*
 
 node_modules
 dist
 dist-ssr
 *.local
+/playwright-report/
+/test-results/
 
 # Editor directories and files
 .vscode/*

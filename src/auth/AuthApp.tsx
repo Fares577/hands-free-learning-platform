@@ -1,0 +1,537 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { lazy } from 'react'
+
+const StudentCoursesScreen = lazy(() => import('../education/StudentCoursesScreen'))
+const TeacherDashboard = lazy(() => import('../education/TeacherDashboard'))
+const AdminReviewDashboard = lazy(() => import('../education/AdminReviewDashboard'))
+import { authService, AuthenticationError, type AccountSnapshot } from './authService'
+import { resolveAccountDestination } from './authRouting'
+import { AssistiveControlProvider } from '../assistive/AssistiveControlProvider'
+import { ADMIN_ASSISTIVE_ACTIONS, STUDENT_ASSISTIVE_ACTIONS, TEACHER_ASSISTIVE_ACTIONS } from '../assistive/roleActions'
+import VoiceControl from '../VoiceControl'
+import { useAssistiveControl } from '../assistive/AssistiveControlProvider'
+import './AuthApp.css'
+
+type AuthPanel = 'login' | 'register' | 'email-pending' | 'forgot-password' | 'reset-password' | 'terms' | 'privacy'
+type MfaGate = 'loading' | 'challenge' | 'enroll' | 'ready' | 'error'
+type Enrollment = { id: string; totp?: { qr_code?: string; secret?: string; uri?: string } }
+
+const loginFailure = 'تعذر تسجيل الدخول. تحقق من البريد الإلكتروني وكلمة المرور ثم حاول مجددًا.'
+const genericFailure = 'تعذر إكمال الطلب الآن. حاول مرة أخرى بعد قليل.'
+
+function errorMessage(error: unknown, fallback = genericFailure): string {
+  if (!(error instanceof AuthenticationError)) return fallback
+  const messages: Record<AuthenticationError['code'], string> = {
+    invalid_input: 'راجع البيانات المدخلة ثم حاول مرة أخرى.',
+    email_not_confirmed: 'أكد بريدك الإلكتروني أولًا، ثم سجّل الدخول.',
+    not_authenticated: 'انتهت الجلسة أو لم تعد صالحة. سجّل الدخول من جديد.',
+    access_denied: 'لا تملك صلاحية تنفيذ هذا الإجراء.',
+    temporarily_unavailable: 'الخدمة مشغولة مؤقتًا. انتظر قليلًا ثم حاول مجددًا.',
+    operation_failed: fallback,
+  }
+  return messages[error.code]
+}
+
+function Button({ children, busy, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean }) {
+  return <button {...props} disabled={props.disabled || busy} aria-busy={busy || undefined}>{busy ? 'جارٍ التنفيذ…' : children}</button>
+}
+
+function Brand() {
+  return <div className="account-brand" aria-label="مساحة تعلّم">
+    <span className="account-brand-mark" aria-hidden="true">م</span>
+    <span><strong>مساحة تعلّم</strong><small>منصتك، بطريقتك</small></span>
+  </div>
+}
+
+function Field({ id, label, error, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { label: string; error?: string }) {
+  return <div className="account-field">
+    <label htmlFor={id}>{label}</label>
+    <input id={id} {...props} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : props['aria-describedby']} />
+    {error && <p id={`${id}-error`} className="account-field-error" role="alert">{error}</p>}
+  </div>
+}
+function Notice({ children, kind = 'info' }: { children: ReactNode; kind?: 'info' | 'success' | 'error' }) {
+  return <div className={`account-notice is-${kind}`} role={kind === 'error' ? 'alert' : 'status'}>{children}</div>
+}
+
+function Policy({ type, onBack }: { type: 'terms' | 'privacy'; onBack: () => void }) {
+  const privacy = type === 'privacy'
+  return <article className="account-card policy-card" aria-labelledby="policy-title">
+    <button className="account-back-link" type="button" onClick={onBack}>العودة إلى التسجيل</button>
+    <p className="account-eyebrow">معلومات الحساب</p>
+    <h1 id="policy-title">{privacy ? 'سياسة الخصوصية' : 'شروط الاستخدام'}</h1>
+    <Notice>نص مبدئي للمشروع؛ يجب استبداله بالنص الرسمي المعتمد قبل الإطلاق.</Notice>
+    {privacy ? <>
+      <h2>ما الذي يستخدمه الحساب؟</h2>
+      <p>يستخدم التسجيل الاسم والبريد الإلكتروني وبيانات المصادقة. وقد يتضمن طلب اعتماد المعلم مجال التخصص والمؤهلات التي يقدّمها صاحب الحساب.</p>
+      <h2>بيانات التعلم</h2>
+      <p>واجهة التعلم الحالية تجريبية؛ المقررات والتقدم الظاهر فيها محفوظ محليًا على هذا الجهاز ولا يمثل سجلًا تعليميًا محفوظًا في حسابك.</p>
+      <h2>الكاميرا والميكروفون</h2>
+      <p>لا تطلب شاشات الحساب إذن الكاميرا أو الميكروفون. في الواجهة التجريبية لا يبدأ الوصول إليهما إلا من أدواتهما وبمبادرة المستخدم.</p>
+      <h2>طلبات المعلمين</h2>
+      <p>تُعرض بيانات طلب الاعتماد لصاحبه وللمسؤولين المخولين بالمراجعة. لا يمنح إرسال الطلب صلاحيات تدريس.</p>
+    </> : <>
+      <h2>الحساب والاستخدام</h2>
+      <p>قدّم بيانات تخصك، واحفظ كلمة مرورك، ولا تستخدم المنصة لمحاولة الوصول إلى حسابات أو بيانات لا تخصك.</p>
+      <h2>الأدوار والصلاحيات</h2>
+      <p>يُنشأ التسجيل العام بدور الطالب. طلب اعتماد المعلم لا يمنح صلاحية التدريس قبل موافقة الإدارة، ولا يستطيع المستخدم اختيار دور إداري من الواجهة.</p>
+      <h2>النسخة التجريبية</h2>
+      <p>المقررات والتقدم في واجهة الطالب الحالية بيانات عرض محلية، وليست محتوى أو سجلًا تعليميًا حقيقيًا مرتبطًا بالحساب.</p>
+    </>}
+  </article>
+}
+
+function AuthCard({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
+  return <main className="account-layout">
+    <section className="account-panel">
+      <Brand />
+      {children}
+      <footer className="account-footer">مساحة تعلّم · حساب آمن وتجربة ميسّرة</footer>
+    </section>
+    <aside className="account-aside" aria-label="عن المنصة">
+      <div className="account-aside-orbit" aria-hidden="true"><span>م</span><i /><b /></div>
+      <p className="account-eyebrow">خطوتك التالية تبدأ هنا</p>
+      <h2>تعلّم يناسب<br />طريقتك.</h2>
+      <p>أنشئ حسابك أو سجّل الدخول لمتابعة رحلتك التعليمية.</p>
+      {aside}
+    </aside>
+  </main>
+}
+
+function AccountBar({ snapshot, onSignOut, busy }: { snapshot: AccountSnapshot; onSignOut: () => void; busy: boolean }) {
+  return <header className="account-session-bar">
+    <Brand />
+    <div className="account-session-user"><span>{snapshot.profile.display_name}</span><small>{snapshot.user.email}</small></div>
+    <Button className="account-button account-button-quiet" type="button" onClick={onSignOut} busy={busy}>تسجيل الخروج</Button>
+  </header>
+}
+
+function WorkspaceVoiceControl() {
+  const assistive = useAssistiveControl()
+  const [expanded, setExpanded] = useState(false)
+  const voiceInput = assistive.input('voice')
+  const role = assistive.context.role
+  const registerHandler = assistive.registerHandler
+
+  useEffect(() => {
+    const unregisterTop = registerHandler(`${role}.scroll-top`, () => {
+      window.scrollTo({ top: 0, behavior: 'auto' })
+      return 'تم الانتقال إلى أعلى الصفحة.'
+    })
+    const unregisterBottom = registerHandler(`${role}.scroll-bottom`, () => {
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'auto' })
+      return 'تم الانتقال إلى أسفل الصفحة.'
+    })
+    return () => { unregisterTop(); unregisterBottom() }
+  }, [registerHandler, role])
+
+  return <section className="assistive-voice-workspace" aria-label="التحكم الصوتي الاختياري">
+    <div className="assistive-voice-workspace-heading">
+      <div><strong>التحكم الصوتي</strong><span>{assistive.state.activeSources.includes('voice') ? 'الميكروفون نشط' : 'الميكروفون متوقف'}</span></div>
+      <button type="button" className="account-button account-button-secondary" aria-expanded={expanded} aria-controls="workspace-voice-panel" onClick={() => setExpanded((open) => !open)}>
+        {expanded ? 'إخفاء التحكم الصوتي' : 'إعداد التحكم الصوتي'}
+      </button>
+    </div>
+    {expanded && <div id="workspace-voice-panel" className="assistive-voice-workspace-panel">
+      <VoiceControl
+        workspaceMode
+        availableIntents={assistive.availableVoiceIntents}
+        onBack={() => setExpanded(false)}
+        onNavigate={() => 'هذا الأمر غير متاح داخل مساحة الحساب.'}
+        onHelp={() => 'راجع قائمة الأوامر الظاهرة هنا.'}
+        onBackNavigation={() => 'لا يوجد قسم سابق محفوظ.'}
+        onCancel={() => 'لا يوجد إجراء معلّق لإلغائه.'}
+        onEducationCommand={() => 'هذا الأمر غير متاح داخل مساحة الحساب.'}
+        emergencyStopVersion={0}
+        onAssistiveIntent={(intent, phrase) => assistive.dispatchVoiceIntent(intent, `workspace:${intent}:${phrase}`, { matchedPhrase: phrase }).message}
+        onInputActiveChange={voiceInput.setActive}
+      />
+    </div>}
+  </section>
+}
+
+export default function AuthApp() {
+  const hasBackendConfig = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY)
+  const [recoveryPath, setRecoveryPath] = useState(window.location.pathname.replace(/\/$/, '') === '/reset-password')
+  const [panel, setPanel] = useState<AuthPanel>(() => window.location.pathname.replace(/\/$/, '') === '/reset-password' ? 'reset-password' : 'login')
+  const [session, setSession] = useState<Session | null>(null)
+  const [sessionReady, setSessionReady] = useState(!hasBackendConfig)
+  const [snapshot, setSnapshot] = useState<AccountSnapshot | null>(null)
+  const [snapshotError, setSnapshotError] = useState('')
+  const [mfaGate, setMfaGate] = useState<MfaGate>('loading')
+  const [pendingFactor, setPendingFactor] = useState<Enrollment | null>(null)
+  const [notice, setNotice] = useState('')
+  const [formError, setFormError] = useState(() => {
+    const urlError = new URLSearchParams(window.location.search + '&' + window.location.hash.slice(1))
+    return urlError.has('error') || urlError.has('error_description')
+      ? 'انتهت صلاحية الرابط أو لم يعد صالحًا. اطلب رابطًا جديدًا ثم حاول مجددًا.'
+      : ''
+  })
+  const [busy, setBusy] = useState(false)
+  const [email, setEmail] = useState('')
+  const [cooldown, setCooldown] = useState(0)
+  const [passwordUpdated, setPasswordUpdated] = useState(false)
+  const [registerConfirmError, setRegisterConfirmError] = useState('')
+  const [resetConfirmError, setResetConfirmError] = useState('')
+  const [applicationBusy, setApplicationBusy] = useState(false)
+  const currentPanel = recoveryPath && panel !== 'terms' && panel !== 'privacy' ? 'reset-password' : panel
+  const previousPanel = useRef(currentPanel)
+
+  useEffect(() => {
+    if (previousPanel.current === currentPanel) return
+    previousPanel.current = currentPanel
+    const heading = document.querySelector<HTMLElement>('.account-card h1')
+    if (!heading) return
+    heading.tabIndex = -1
+    heading.focus({ preventScroll: true })
+  }, [currentPanel])
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const timer = window.setTimeout(() => setCooldown((value) => Math.max(0, value - 1)), 1000)
+    return () => window.clearTimeout(timer)
+  }, [cooldown])
+
+  useEffect(() => {
+    if (!hasBackendConfig) return
+    let active = true
+    let eventVersion = 0
+    const unsubscribe = authService.onAuthStateChange((event, nextSession) => {
+      eventVersion += 1
+      if (!active) return
+      setSession(nextSession)
+      if (event === 'SIGNED_OUT') setNotice('انتهت الجلسة. سجّل الدخول مجددًا للمتابعة.')
+      setSessionReady(true)
+      if (!nextSession) {
+        setSnapshot(null)
+        setMfaGate('loading')
+      }
+      if (event === 'SIGNED_IN' || event === 'PASSWORD_RECOVERY') {
+        setNotice(event === 'PASSWORD_RECOVERY' ? 'تم التحقق من رابط الاستعادة. عيّن كلمة مرور جديدة.' : 'تم تسجيل الدخول بنجاح.')
+      }
+    })
+    const initialVersion = eventVersion
+    authService.getSession().then((initialSession) => {
+      if (active && eventVersion === initialVersion) setSession(initialSession)
+      if (active) setSessionReady(true)
+    }).catch(() => {
+      if (active) {
+        setSnapshotError('تعذر التحقق من الجلسة. أعد تحميل الصفحة أو سجّل الدخول من جديد.')
+        setSessionReady(true)
+      }
+    })
+    return () => { active = false; unsubscribe() }
+  }, [hasBackendConfig])
+
+  useEffect(() => {
+    if (!session || recoveryPath) return
+    let active = true
+    authService.getAccountSnapshot().then(async (account) => {
+      if (!active) return
+      setSnapshot(account)
+      if (account.roles.includes('administrator')) {
+        try {
+          const [assurance, factors] = await Promise.all([authService.getMfaAssurance(), authService.listMfaFactors()]) as [
+            { currentLevel: string | null; nextLevel: string | null },
+            { totp?: Array<{ id: string; status: string }> },
+          ]
+          if (!active) return
+          if (assurance.currentLevel === 'aal2') setMfaGate('ready')
+          else if (assurance.nextLevel === 'aal2' && factors.totp?.some((factor) => factor.status === 'verified')) {
+            const factor = factors.totp.find((candidate) => candidate.status === 'verified')
+            setPendingFactor(factor ? { id: factor.id } : null)
+            setMfaGate('challenge')
+          }
+          else setMfaGate('enroll')
+        } catch {
+          if (active) setMfaGate('error')
+        }
+      } else {
+        setMfaGate('ready')
+      }
+    }).catch((error: unknown) => {
+      if (active) {
+        setSnapshotError(errorMessage(error, 'تعذر تحميل بيانات الحساب. أعد المحاولة أو سجّل الخروج.'))
+        setMfaGate('error')
+      }
+    })
+    return () => { active = false }
+  }, [session, recoveryPath])
+
+  const latestApplication = useMemo(() => snapshot?.teacherApplications[0] ?? null, [snapshot])
+  const destination = snapshot ? resolveAccountDestination(snapshot.roles, latestApplication?.status, mfaGate === 'ready') : 'access-denied'
+
+  async function refreshSnapshot() {
+    const account = await authService.getAccountSnapshot()
+    setSnapshot(account)
+  }
+
+  function openPanel(next: AuthPanel) {
+    setPanel(next)
+    setNotice('')
+    setFormError('')
+    setPasswordUpdated(false)
+  }
+
+  async function handleRegister(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true); setFormError(''); setNotice(''); setRegisterConfirmError('')
+    const form = new FormData(event.currentTarget)
+    const nextEmail = String(form.get('email') ?? '').trim().toLowerCase()
+    const password = String(form.get('password') ?? '')
+    if (password !== String(form.get('confirmPassword') ?? '')) {
+      setBusy(false); setRegisterConfirmError('كلمتا المرور غير متطابقتين.'); return
+    }
+    try {
+      const result = await authService.registerStudent(nextEmail, password, String(form.get('displayName') ?? ''))
+      setEmail(nextEmail)
+      if (result.emailVerificationRequired) {
+        openPanel('email-pending')
+        setEmail(nextEmail)
+        setNotice('أرسلنا رسالة تأكيد إلى بريدك. افتح الرابط للمتابعة، ثم ارجع إلى هذه الصفحة.')
+        setCooldown(60)
+      } else {
+        setNotice('تم إنشاء الحساب وتسجيل الدخول.')
+      }
+    } catch (error) { setFormError(errorMessage(error, 'تعذر إنشاء الحساب. راجع البيانات وحاول مجددًا.')) }
+    finally { setBusy(false) }
+  }
+  async function handleLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true); setFormError(''); setNotice('')
+    const form = new FormData(event.currentTarget)
+    const nextEmail = String(form.get('email') ?? '').trim().toLowerCase()
+    try {
+      await authService.signIn(nextEmail, String(form.get('password') ?? ''))
+      setEmail(nextEmail)
+    } catch (error) { setFormError(errorMessage(error, loginFailure)) }
+    finally { setBusy(false) }
+  }
+
+  async function handleResend() {
+    if (!email || cooldown > 0 || busy) return
+    setBusy(true); setFormError(''); setNotice('')
+    try {
+      await authService.resendEmailConfirmation(email, window.location.origin)
+      setNotice('إذا كان الحساب بحاجة إلى التأكيد، فستصلك رسالة على البريد المدخل.')
+      setCooldown(60)
+    } catch (error) { setFormError(errorMessage(error)) }
+    finally { setBusy(false) }
+  }
+
+  async function handleForgotPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true); setFormError(''); setNotice('')
+    const form = new FormData(event.currentTarget)
+    const nextEmail = String(form.get('email') ?? '').trim().toLowerCase()
+    try {
+      await authService.requestPasswordReset(nextEmail, `${window.location.origin}/reset-password`)
+      setEmail(nextEmail)
+      setNotice('إذا كان البريد مرتبطًا بحساب، فستصلك رسالة تحتوي على رابط آمن لتعيين كلمة مرور جديدة.')
+    } catch (error) { setFormError(errorMessage(error)) }
+    finally { setBusy(false) }
+  }
+
+  async function handlePasswordUpdate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true); setFormError(''); setNotice(''); setResetConfirmError('')
+    const form = new FormData(event.currentTarget)
+    const password = String(form.get('password') ?? '')
+    if (password !== String(form.get('confirmPassword') ?? '')) {
+      setBusy(false); setResetConfirmError('كلمتا المرور غير متطابقتين.'); return
+    }
+    try {
+      await authService.updatePassword(password)
+      setPasswordUpdated(true)
+      setNotice('تم تحديث كلمة المرور. سجّل الدخول مجددًا للمتابعة.')
+      await authService.signOut()
+      window.history.replaceState({}, '', '/')
+      setRecoveryPath(false)
+      setPanel('login')
+    } catch (error) { setFormError(errorMessage(error, 'تعذر تحديث كلمة المرور. افتح رابط استعادة صالحًا ثم حاول مجددًا.')) }
+    finally { setBusy(false) }
+  }
+  async function handleSignOut() {
+    setBusy(true); setFormError('')
+    try { await authService.signOut(); setNotice('تم تسجيل الخروج.') }
+    catch (error) { setFormError(errorMessage(error)) }
+    finally { setBusy(false) }
+  }
+
+  async function handleTeacherApplication(event: FormEvent<HTMLFormElement>, resubmit = false) {
+    event.preventDefault()
+    setApplicationBusy(true); setFormError(''); setNotice('')
+    const form = new FormData(event.currentTarget)
+    const subject = String(form.get('subject') ?? '')
+    const qualifications = String(form.get('qualifications') ?? '')
+    try {
+      if (resubmit) await authService.resubmitTeacherApplication(subject, qualifications)
+      else await authService.submitTeacherApplication(subject, qualifications)
+      await refreshSnapshot()
+      setNotice('تم إرسال طلب الاعتماد. ستبقى صلاحيات التدريس موقوفة حتى مراجعة الإدارة.')
+    } catch (error) { setFormError(errorMessage(error, 'تعذر إرسال الطلب. تأكد من تأكيد بريدك الإلكتروني ثم حاول مجددًا.')) }
+    finally { setApplicationBusy(false) }
+  }
+
+  async function beginTotpEnrollment() {
+    setBusy(true); setFormError('')
+    try {
+      const result = await authService.enrollTotp(`إدارة المنصة ${new Date().toLocaleDateString('ar-EG')}`) as Enrollment
+      setPendingFactor(result)
+      setMfaGate('enroll')
+    } catch (error) { setFormError(errorMessage(error, 'تعذر بدء إعداد المصادقة. حاول مجددًا أو تواصل مع مسؤول المنصة.')) }
+    finally { setBusy(false) }
+  }
+
+  async function verifyAdminTotp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!pendingFactor?.id) { setFormError('ابدأ إعداد تطبيق المصادقة أولًا.'); return }
+    setBusy(true); setFormError(''); setNotice('')
+    const form = new FormData(event.currentTarget)
+    const code = String(form.get('code') ?? '').replace(/\s/g, '')
+    try {
+      await authService.verifyTotp(pendingFactor.id, code)
+      const assurance = await authService.getMfaAssurance() as { currentLevel: string | null }
+      if (assurance.currentLevel !== 'aal2') throw new AuthenticationError('access_denied', 'Authentication request could not be completed.')
+      setMfaGate('ready'); setPendingFactor(null); setNotice('تم التحقق بخطوتين. أصبحت جلسة الإدارة عند مستوى AAL2.')
+    } catch (error) { setFormError(errorMessage(error, 'الرمز غير صحيح أو انتهت صلاحيته. تحقق من تطبيق المصادقة وحاول مجددًا.')) }
+    finally { setBusy(false) }
+  }
+
+
+  if (!hasBackendConfig) return <AuthCard aside={<p className="account-aside-note">يمكنك استعراض الواجهة التجريبية يدويًا في بيئة التطوير.</p>}>
+    <section className="account-card" aria-labelledby="config-title">
+      <p className="account-eyebrow">إعداد الاتصال</p>
+      <h1 id="config-title">خدمة الحسابات غير مهيأة</h1>
+      <p>لم يُعثر على إعدادات Supabase العامة اللازمة للواجهة. لم يتم فتح بيانات تجريبية تلقائيًا.</p>
+      <Notice kind="error">تحقق من إعدادات VITE_SUPABASE_URL وVITE_SUPABASE_ANON_KEY المحلية. لا تضع مفتاح الخدمة في الواجهة.</Notice>
+      {import.meta.env.DEV && <a className="account-button account-button-secondary" href="/demo.html">استعراض الواجهة التجريبية دون حساب</a>}
+    </section>
+  </AuthCard>
+
+  if (!sessionReady) return <div className="account-loading" role="status" aria-live="polite"><Brand /><span className="account-spinner" aria-hidden="true" /> جارٍ التحقق من الجلسة…</div>
+
+  if (session && !recoveryPath && !snapshot && !snapshotError) return <div className="account-loading" role="status" aria-live="polite"><Brand /><span className="account-spinner" aria-hidden="true" /> جارٍ تحميل بيانات الحساب…</div>
+
+  if (session && !recoveryPath && !snapshot) return <AuthCard>
+    <section className="account-card" aria-labelledby="session-error-title">
+      <p className="account-eyebrow">الحساب</p><h1 id="session-error-title">تعذر تحميل بيانات الحساب</h1>
+      <Notice kind="error">{snapshotError || 'تعذر التحقق من صلاحيات الحساب. لن نعرض مساحة محمية قبل نجاح التحقق.'}</Notice>
+      <Button className="account-button" type="button" onClick={handleSignOut} busy={busy}>تسجيل الخروج</Button>
+    </section>
+  </AuthCard>
+
+  if (session && !recoveryPath && snapshot) {
+    if (snapshot.roles.includes('administrator')) {
+      if (mfaGate === 'loading') return <div className="account-loading" role="status" aria-live="polite"><Brand /><span className="account-spinner" aria-hidden="true" /> جارٍ التحقق من مستوى حماية جلسة الإدارة…</div>
+      if (mfaGate === 'error') return <AuthCard><section className="account-card"><h1>تعذر التحقق من المصادقة الإضافية</h1><Notice kind="error">لن نعرض مساحة الإدارة حتى يؤكد الخادم مستوى AAL2.</Notice><Button className="account-button" type="button" onClick={handleSignOut} busy={busy}>تسجيل الخروج</Button></section></AuthCard>
+      if (mfaGate === 'challenge' || mfaGate === 'enroll') return <AuthCard>
+        <section className="account-card" aria-labelledby="mfa-title">
+          <p className="account-eyebrow">حماية حساب الإدارة</p><h1 id="mfa-title">التحقق بخطوتين</h1>
+          <p>تتطلب الوظائف الإدارية جلسة بمستوى AAL2. صلاحية الدور وحدها لا تكفي.</p>
+          {mfaGate === 'enroll' ? <>
+            {!pendingFactor ? <><Notice>اربط تطبيق مصادقة يدعم TOTP. لن تظهر وظائف الإدارة قبل تأكيد الرمز والتحقق من AAL2.</Notice>
+              <Button className="account-button" type="button" onClick={() => { void beginTotpEnrollment() }} busy={busy}>إعداد تطبيق المصادقة</Button></> : <>
+              <p>امسح رمز QR في تطبيق المصادقة. إذا تعذر المسح، أدخل المفتاح يدويًا.</p>
+              {pendingFactor.totp?.qr_code && <img className="account-qr" src={pendingFactor.totp.qr_code} alt="رمز QR لإعداد المصادقة الثنائية" />}
+              {pendingFactor.totp?.secret && <div className="account-secret"><span>مفتاح الإعداد اليدوي</span><code dir="ltr">{pendingFactor.totp.secret}</code></div>}
+              <form className="account-form" onSubmit={verifyAdminTotp}>
+                <Field id="enroll-code" name="code" label="رمز التحقق من التطبيق" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6,8}" maxLength={8} required dir="ltr" />
+                <Button className="account-button" type="submit" busy={busy}>تأكيد الإعداد</Button>
+              </form>
+            </>}
+          </> : <>
+            <p>أدخل الرمز الحالي من تطبيق المصادقة لإكمال تسجيل الدخول الإداري.</p>
+            <form className="account-form" onSubmit={verifyAdminTotp}>
+              {pendingFactor?.id ? <Field id="admin-code" name="code" label="رمز المصادقة" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6,8}" maxLength={8} required dir="ltr" /> : <Notice>يلزم اختيار عامل مصادقة موثّق قبل التحقق.</Notice>}
+              <Button className="account-button" type="submit" busy={busy} disabled={!pendingFactor?.id}>تحقق وافتح مساحة الإدارة</Button>
+            </form>
+          </>}
+          {formError && <Notice kind="error">{formError}</Notice>}
+          <Button className="account-button account-button-quiet" type="button" onClick={handleSignOut} busy={busy}>إلغاء وتسجيل الخروج</Button>
+        </section>
+      </AuthCard>
+      if (mfaGate === 'ready') return <AssistiveControlProvider role="administrator" page="administrator.workspace" actions={ADMIN_ASSISTIVE_ACTIONS}><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><WorkspaceVoiceControl /><AdminReviewDashboard /></AssistiveControlProvider>
+    }
+
+    if (destination === 'teacher') return <AssistiveControlProvider role="teacher" page="teacher.workspace" actions={TEACHER_ASSISTIVE_ACTIONS}><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><WorkspaceVoiceControl /><TeacherDashboard /></AssistiveControlProvider>
+
+    if (destination === 'teacher-pending') return <><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><main className="role-scaffold"><p className="account-eyebrow">طلب اعتماد المعلم</p><h1>طلبك قيد المراجعة</h1><p>لا يملك الحساب صلاحيات التدريس حتى تعتمد الإدارة الطلب.</p><dl className="application-summary"><div><dt>التخصص</dt><dd>{latestApplication?.subject_area}</dd></div><div><dt>الحالة</dt><dd>قيد المراجعة</dd></div></dl>{formError && <Notice kind="error">{formError}</Notice>}</main></>
+
+    if (destination === 'teacher-rejected') return <><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><main className="role-scaffold"><p className="account-eyebrow">طلب اعتماد المعلم</p><h1>يمكنك تحديث طلبك</h1><Notice kind="error">لم يُعتمد الطلب السابق. عدّل المعلومات المطلوبة ثم أعد تقديمه للمراجعة. لا تمنح إعادة التقديم صلاحيات تدريس.</Notice>
+      <form className="account-form application-form" onSubmit={(event) => handleTeacherApplication(event, true)}><Field id="resubmit-subject" name="subject" label="مجال التخصص" defaultValue={latestApplication?.subject_area} required minLength={2} maxLength={120} /><div className="account-field"><label htmlFor="resubmit-qualifications">المؤهلات والخبرة</label><textarea id="resubmit-qualifications" name="qualifications" defaultValue={latestApplication?.qualifications ?? ''} required minLength={10} maxLength={8000} rows={5} /></div><Button className="account-button" type="submit" busy={applicationBusy}>إعادة تقديم الطلب</Button></form>
+      {formError && <Notice kind="error">{formError}</Notice>}</main></>
+
+    if (destination === 'student') return <AssistiveControlProvider role="student" page="student.workspace" actions={STUDENT_ASSISTIVE_ACTIONS}><div className="student-auth-workspace">
+      <AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} />
+      <WorkspaceVoiceControl />
+      <main className="student-courses-main"><StudentCoursesScreen /></main>
+      <section className="student-account-actions" aria-labelledby="teacher-application-title">
+        <h2 id="teacher-application-title">هل ترغب في التدريس؟</h2>
+        {latestApplication?.status === 'pending' ? <p>لديك طلب اعتماد قيد المراجعة.</p> : latestApplication?.status === 'rejected' ? <p>طلبك السابق مرفوض ويمكنك إعادة تقديمه بعد تسجيل الخروج ثم الدخول مجددًا لعرض تفاصيل المراجعة.</p> : <form className="account-form application-form" onSubmit={(event) => handleTeacherApplication(event)}>
+          <Field id="teacher-subject" name="subject" label="مجال التخصص" required minLength={2} maxLength={120} />
+          <div className="account-field"><label htmlFor="teacher-qualifications">المؤهلات والخبرة</label><textarea id="teacher-qualifications" name="qualifications" required minLength={10} maxLength={8000} rows={5} /></div>
+          <p>سيبقى حسابك بصلاحيات الطالب حتى تعتمد الإدارة الطلب.</p><Button className="account-button" type="submit" busy={applicationBusy}>إرسال طلب الاعتماد</Button>
+        </form>}
+        {notice && <Notice kind="success">{notice}</Notice>}{formError && <Notice kind="error">{formError}</Notice>}
+      </section>
+    </div></AssistiveControlProvider>
+
+
+
+    return <AuthCard><section className="account-card"><h1>لا يتوفر دور نشط لهذا الحساب</h1><Notice kind="error">لن نوجّه الحساب إلى مساحة طالب أو معلم دون دور صادر من قاعدة البيانات.</Notice><Button className="account-button" type="button" onClick={handleSignOut} busy={busy}>تسجيل الخروج</Button></section></AuthCard>
+  }
+
+  const backFromPolicy = () => openPanel('register')
+  const card = currentPanel === 'terms' || currentPanel === 'privacy' ? <Policy type={currentPanel} onBack={backFromPolicy} />
+    : currentPanel === 'register' ? <section className="account-card" aria-labelledby="register-title">
+      <p className="account-eyebrow">حساب جديد</p><h1 id="register-title">ابدأ رحلتك التعليمية</h1><p className="account-description">أنشئ حساب طالب. لا يمكن اختيار دور المعلم أو الإدارة من التسجيل العام.</p>
+      <form className="account-form" onSubmit={handleRegister}>
+        <Field id="register-name" name="displayName" label="الاسم" autoComplete="name" maxLength={120} required autoFocus />
+        <Field id="register-email" name="email" label="البريد الإلكتروني" type="email" autoComplete="email" required dir="ltr" />
+        <Field id="register-password" name="password" label="كلمة المرور" type="password" autoComplete="new-password" minLength={8} required aria-describedby="password-help" />
+        <p id="password-help" className="account-hint">استخدم 8 أحرف أو أكثر.</p>
+        <Field id="register-confirm-password" name="confirmPassword" label="تأكيد كلمة المرور" type="password" autoComplete="new-password" minLength={8} required error={registerConfirmError} />
+        <label className="account-consent"><input type="checkbox" name="consent" required /><span>أوافق على <button type="button" className="account-inline-link" onClick={() => openPanel('terms')}>شروط الاستخدام</button> و<button type="button" className="account-inline-link" onClick={() => openPanel('privacy')}>سياسة الخصوصية</button>.</span></label>
+        {formError && <Notice kind="error">{formError}</Notice>}
+        <Button className="account-button" type="submit" busy={busy}>إنشاء حساب طالب</Button>
+      </form>
+      <p className="account-switch">لديك حساب؟ <button type="button" className="account-inline-link" onClick={() => openPanel('login')}>تسجيل الدخول</button></p>
+    </section>
+    : currentPanel === 'email-pending' ? <section className="account-card" aria-labelledby="email-pending-title">
+      <p className="account-eyebrow">خطوة واحدة متبقية</p><h1 id="email-pending-title">أكد بريدك الإلكتروني</h1>
+      <p>أرسلنا رابط التأكيد إلى <bdi dir="ltr">{email}</bdi>. افتحه لإكمال التسجيل. لن تُمنح صلاحيات الحساب قبل تأكيد البريد.</p>
+      <Notice kind="success">{notice || 'تحقق من صندوق الوارد ومجلد الرسائل غير المرغوب فيها.'}</Notice>
+      {formError && <Notice kind="error">{formError}</Notice>}
+      <Button className="account-button account-button-secondary" type="button" onClick={handleResend} busy={busy} disabled={cooldown > 0}>{cooldown > 0 ? `إعادة الإرسال بعد ${cooldown} ثانية` : 'إعادة إرسال رسالة التأكيد'}</Button>
+      <p className="account-switch"><button type="button" className="account-inline-link" onClick={() => openPanel('login')}>العودة إلى تسجيل الدخول</button></p>
+    </section>
+    : currentPanel === 'forgot-password' ? <section className="account-card" aria-labelledby="forgot-title">
+      <p className="account-eyebrow">استعادة الحساب</p><h1 id="forgot-title">نسيت كلمة المرور؟</h1><p>أدخل بريدك، وسنرسل رابطًا آمنًا إذا كان مرتبطًا بحساب.</p>
+      <form className="account-form" onSubmit={handleForgotPassword}><Field id="forgot-email" name="email" label="البريد الإلكتروني" type="email" autoComplete="email" required dir="ltr" autoFocus />{formError && <Notice kind="error">{formError}</Notice>}{notice && <Notice kind="success">{notice}</Notice>}<Button className="account-button" type="submit" busy={busy}>إرسال رابط الاستعادة</Button></form>
+      <p className="account-switch"><button type="button" className="account-inline-link" onClick={() => openPanel('login')}>العودة إلى تسجيل الدخول</button></p>
+    </section>
+    : currentPanel === 'reset-password' ? <section className="account-card" aria-labelledby="reset-title">
+      <p className="account-eyebrow">استعادة الحساب</p><h1 id="reset-title">تعيين كلمة مرور جديدة</h1>
+      {passwordUpdated ? <><Notice kind="success">{notice || 'تم تحديث كلمة المرور.'}</Notice><Button className="account-button" type="button" onClick={() => { window.history.replaceState({}, '', '/')
+      setRecoveryPath(false); openPanel('login') }}>العودة إلى تسجيل الدخول</Button></> : <>
+        <p>افتح هذه الصفحة من رابط الاستعادة الذي وصلك بالبريد. إذا انتهت صلاحية الرابط، اطلب رابطًا جديدًا.</p>
+        <form className="account-form" onSubmit={handlePasswordUpdate}><Field id="reset-password" name="password" label="كلمة المرور الجديدة" type="password" autoComplete="new-password" minLength={8} required autoFocus /><Field id="reset-confirm" name="confirmPassword" label="تأكيد كلمة المرور الجديدة" type="password" autoComplete="new-password" minLength={8} required error={resetConfirmError} />{formError && <Notice kind="error">{formError}</Notice>}<Button className="account-button" type="submit" busy={busy}>حفظ كلمة المرور</Button></form>
+      </>}
+      <p className="account-switch"><button type="button" className="account-inline-link" onClick={() => { window.history.replaceState({}, '', '/')
+      setRecoveryPath(false); openPanel('login') }}>العودة إلى تسجيل الدخول</button></p>
+    </section>
+    : <section className="account-card" aria-labelledby="login-title">
+      <p className="account-eyebrow">مرحبًا بعودتك</p><h1 id="login-title">تسجيل الدخول</h1><p className="account-description">واجهة موحدة للطلاب والمعلمين والإدارة. يحدد الخادم الدور بعد التحقق.</p>
+      <form className="account-form" onSubmit={handleLogin}><Field id="login-email" name="email" label="البريد الإلكتروني" type="email" autoComplete="email" required dir="ltr" autoFocus /><Field id="login-password" name="password" label="كلمة المرور" type="password" autoComplete="current-password" required />
+        {formError && <Notice kind="error">{formError}</Notice>}{notice && <Notice kind="success">{notice}</Notice>}
+        <Button className="account-button" type="submit" busy={busy}>تسجيل الدخول</Button>
+      </form>
+      <div className="account-links"><button type="button" className="account-inline-link" onClick={() => openPanel('forgot-password')}>نسيت كلمة المرور؟</button><button type="button" className="account-inline-link" onClick={() => openPanel('register')}>إنشاء حساب طالب</button></div>
+    </section>
+
+  return <AuthCard aside={import.meta.env.DEV ? <a className="account-demo-link" href="/demo.html">استعراض الواجهة التجريبية دون تسجيل الدخول</a> : undefined}>
+    {card}
+  </AuthCard>
+}

@@ -1,0 +1,18 @@
+begin;
+select plan(12);
+
+select is((select count(*)::int from public.courses where source_key is not null),3,'Development seed has all three demo courses');
+select is((select count(*)::int from public.course_versions where source_key is not null),3,'Development seed has one version per course');
+select is((select count(*)::int from public.course_modules where source_key is not null),6,'Development seed maps six units to modules');
+select is((select count(*)::int from public.lessons where source_key is not null),12,'Development seed maps twelve lessons');
+select is((select count(*)::int from public.lesson_contents),12,'Every seeded lesson has a text block');
+select is((select count(*)::int from public.assessments where source_key is not null),3,'Development seed has three assessments');
+select is((select count(*)::int from public.assessment_versions where source_key is not null),3,'Development seed versions each assessment');
+select is((select count(*)::int from public.assessment_questions where source_key is not null),9,'Development seed has nine questions');
+select is((select count(*)::int from public.assessment_options where source_key is not null),15,'Development seed has the expected answer choices');
+select is((select count(*)::int from private.assessment_answer_keys),9,'Every seeded question has a private key');
+select is((select count(*)::int from public.course_versions where status='draft'),3,'Seeded catalog courses remain drafts');
+select is((select count(*)::int from public.assessment_versions where status='draft'),3,'Seeded assessments remain drafts');
+
+select * from finish();
+rollback;

@@ -1,0 +1,53 @@
+import { useEffect, useState } from 'react'
+import { AdminReviewError, decideTeacherApplication, loadTeacherApplications, type TeacherApplication } from '../data/adminReviewProvider'
+
+export default function TeacherApplicationsPanel() {
+  const [items, setItems] = useState<TeacherApplication[]>([])
+  const [state, setState] = useState<'loading' | 'ready' | 'empty' | 'error' | 'denied' | 'aal2'>('loading')
+  const [busyId, setBusyId] = useState('')
+  const [message, setMessage] = useState('')
+  const [messageKind, setMessageKind] = useState<'success' | 'error' | ''>('')
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    let active = true
+    loadTeacherApplications().then((rows) => { if (active) { setItems(rows); setState(rows.length ? 'ready' : 'empty') } })
+      .catch((error: unknown) => { if (active) setState(error instanceof AdminReviewError && error.kind === 'aal2-required' ? 'aal2' : error instanceof AdminReviewError && error.kind === 'access-denied' ? 'denied' : 'error') })
+    return () => { active = false }
+  }, [reload])
+  async function decide(item: TeacherApplication, approve: boolean) {
+    const note = approve ? '' : window.prompt('سبب رفض طلب المعلم (مطلوب)')?.trim() ?? ''
+    if (!approve && !note) { setMessage('أدخل سببًا للرفض قبل المتابعة.'); setMessageKind('error'); return }
+    if (!window.confirm(approve ? `اعتماد طلب ${item.displayName}؟` : `رفض طلب ${item.displayName}؟`)) return
+    setBusyId(item.id); setMessage(''); setMessageKind('')
+    try {
+      await decideTeacherApplication(item.id, approve, note)
+      setMessage(approve ? `تم اعتماد طلب ${item.displayName} وتحديث دوره من خلال قاعدة البيانات.` : `تم رفض طلب ${item.displayName}.`)
+      setMessageKind('success')
+      setState('loading')
+      setReload((value) => value + 1)
+    } catch (error) {
+      if (error instanceof AdminReviewError && error.kind === 'aal2-required') { setMessage('انتهت صلاحية مستوى AAL2. أعد التحقق بخطوتين ثم أعد المحاولة.'); setState('aal2') }
+      else if (error instanceof AdminReviewError && error.kind === 'access-denied') { setMessage('انتهت الجلسة أو لا تملك صلاحية إدارة الطلبات.'); setState('denied') }
+      else if (error instanceof AdminReviewError && error.kind === 'invalid') setMessage('تمت معالجة الطلب مسبقًا أو لم تعد حالته معلّقة. حدّث القائمة.')
+      else setMessage('تعذر تأكيد العملية من الخادم. حدّث القائمة قبل إعادة المحاولة.')
+      setMessageKind('error')
+    } finally { setBusyId('') }
+  }
+  return <section id="admin-teacher-applications" className="management-panel admin-section admin-teacher-applications" aria-labelledby="teacher-applications-title" aria-busy={state === 'loading' || Boolean(busyId)}>
+    <div className="admin-section-heading"><div><p className="admin-section-kicker">طلبات المعلمين</p><h2 id="teacher-applications-title" tabIndex={-1}>اعتماد المعلمين</h2></div><p>راجع المجال والمؤهلات قبل اتخاذ قرار الاعتماد.</p></div>
+    <p>لا تظهر الطلبات إلا بعد تحقق الجلسة والدور ومستوى AAL2. القرار وتغيير الدور ينفذهما RPC قاعدة البيانات بصورة ذرية.</p>
+    {state === 'loading' && <p role="status">جارٍ التحقق من الصلاحية وتحميل الطلبات…</p>}
+    {state === 'aal2' && <p role="alert">تتطلب هذه العملية جلسة AAL2. أكمل التحقق بخطوتين ثم أعد تحميل الصفحة.</p>}
+    {state === 'denied' && <p role="alert">لا تملك صلاحية عرض طلبات المعلمين.</p>}
+    {state === 'error' && <p role="alert">تعذر تحميل الطلبات. <button type="button" onClick={() => setReload((value) => value + 1)}>إعادة المحاولة</button></p>}
+    {state === 'empty' && <p role="status">لا توجد طلبات معلّقة.</p>}
+    {state === 'ready' && items.map((item) => <article className="exam-card admin-application-card" key={item.id}>
+      <div className="admin-queue-card-heading"><div><h3>{item.displayName}</h3><p>المجال: {item.subjectArea}</p></div><span className="admin-status-pill is-pending">قيد المراجعة</span></div>
+      <dl className="admin-status-list"><div><dt>تاريخ الطلب</dt><dd><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('ar-EG')}</time></dd></div><div><dt>حالة الطلب</dt><dd>قيد المراجعة</dd></div></dl>
+      <details className="admin-application-details"><summary>عرض المؤهلات والتفاصيل</summary><p>{item.qualifications}</p><small>معرّف الطلب: <bdi>{item.id}</bdi></small></details>
+      <p className="admin-action-hint">الاعتماد يحدّث دور الحساب عبر الإجراء الإداري المحمي. الرفض يتطلب سببًا.</p>
+      <div className="admin-decision-actions"><button className="destination-action" type="button" disabled={Boolean(busyId)} onClick={() => void decide(item, true)}>{busyId === item.id ? 'جارٍ التنفيذ…' : 'اعتماد طلب المعلم'}</button><button className="destination-action danger" type="button" disabled={Boolean(busyId)} onClick={() => void decide(item, false)}>رفض الطلب</button></div>
+    </article>)}
+    {message && <p role={messageKind === 'error' ? 'alert' : 'status'} className={`admin-feedback ${messageKind === 'error' ? 'is-error' : 'is-success'}`}>{message}</p>}
+  </section>
+}

@@ -1,0 +1,28 @@
+.help-guide { margin: 0 0 22px; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: var(--accent-soft); box-shadow: 0 5px 18px #1c4f4110; }
+.help-guide header { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin-bottom: 14px; }
+.help-guide h2 { margin: 2px 0 0; color: var(--text); font-size: 22px; }
+.help-guide header button { min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-secondary); background: #fff; }
+.help-guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.help-guide-grid article { padding: 15px; border: 1px solid var(--border-soft); border-radius: 10px; background: #fff; }
+.help-guide-grid h3 { margin: 0 0 7px; color: var(--primary); font-size: 16px; }
+.help-guide-grid p, .help-guide-grid li { color: var(--text-secondary); font-size: 13px; line-height: 1.8; }
+.help-guide-grid p { margin: 0 0 9px; }.help-guide-grid ul { display: grid; gap: 4px; padding-inline-start: 20px; margin: 0; }
+.help-guide button:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
+.help-guide { border-color: var(--border); border-radius: var(--radius-lg); background: var(--accent-soft); box-shadow: var(--shadow-soft); }
+.help-guide h2, .help-guide-grid h3 { color: var(--primary); }
+.help-guide-grid article { border-color: var(--border-soft); border-radius: var(--radius-md); background: var(--surface); }
+.help-guide-grid p, .help-guide-grid li { color: var(--text-secondary); }
+.help-guide header button { min-height: 44px; border-color: var(--border); border-radius: var(--radius-md); color: var(--primary); }
+.help-guide { min-width: 0; }
+.help-guide :where(button, a):focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-offset); }
+.help-guide-grid article { min-width: 0; overflow-wrap: anywhere; }
+.help-guide header button { min-width: var(--target-min); min-height: var(--target-min); }
+@media (max-width: 520px) {
+  .help-guide { padding: var(--space-4); }
+  .help-guide header { align-items: stretch; flex-direction: column; gap: var(--space-3); }
+  .help-guide header button { align-self: flex-start; }
+}
+@media (max-width: 340px) {
+  .help-guide { padding: 12px; }
+  .help-guide-grid { grid-template-columns: minmax(0, 1fr); }
+}
