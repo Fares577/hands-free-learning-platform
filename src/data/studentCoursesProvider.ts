@@ -13,6 +13,14 @@ export type StudentCourse = {
 export type StudentCoursesResult =
   | { status: 'success'; courses: StudentCourse[] }
   | { status: 'empty'; courses: [] }
+export type StudentCourseProgress = {
+  courseVersionId: string
+  totalLessons: number
+  completedLessons: number
+  percent: number
+  nextLessonId: string | null
+  nextLessonTitle: string | null
+}
 
 export type StudentCoursesFailureKind = 'access-denied' | 'unavailable'
 export type StudentClassInvitation = { id: string; classId: string; className: string; expiresAt: string }
@@ -132,6 +140,54 @@ export async function loadStudentCourses(client: SupabaseClient = getSupabaseAut
 
   const courses = [...byVersion.values()].sort((left, right) => left.title.localeCompare(right.title, 'ar'))
   return courses.length ? { status: 'success', courses } : { status: 'empty', courses: [] }
+}
+
+/** Loads lightweight lesson completion summaries for the visible published course versions. */
+export async function loadStudentCourseProgress(courses: readonly StudentCourse[], client: SupabaseClient = getSupabaseAuthClient()): Promise<Record<string, StudentCourseProgress>> {
+  if (!courses.length) return {}
+  let authResult: Awaited<ReturnType<typeof client.auth.getUser>>
+  try { authResult = await client.auth.getUser() } catch { return fail({ status: 503 }) }
+  if (authResult.error) return fail(authResult.error)
+  const studentId = authResult.data.user?.id
+  if (!studentId) return fail({ status: 401 })
+  const versionIds = [...new Set(courses.map((course) => course.id))]
+
+  let moduleResult
+  let lessonResult
+  let completionResult
+  try {
+    [moduleResult, lessonResult, completionResult] = await Promise.all([
+      client.from('course_modules').select('id,course_version_id,position').in('course_version_id', versionIds).order('position', { ascending: true }),
+      client.from('lessons').select('id,course_version_id,module_id,title,position').in('course_version_id', versionIds).is('archived_at', null).order('position', { ascending: true }),
+      client.from('lesson_completions').select('lesson_id,course_version_id').eq('student_id', studentId).in('course_version_id', versionIds),
+    ])
+  } catch { return fail({ status: 503 }) }
+  if (moduleResult.error) return fail(moduleResult.error)
+  if (lessonResult.error) return fail(lessonResult.error)
+  if (completionResult.error) return fail(completionResult.error)
+
+  const modules = (moduleResult.data ?? []) as Array<{ id: string; course_version_id: string; position: number }>
+  const lessons = (lessonResult.data ?? []) as Array<{ id: string; course_version_id: string; module_id: string; title: string; position: number }>
+  const completed = new Set(((completionResult.data ?? []) as Array<{ lesson_id: string; course_version_id: string }>).map((row) => `${row.course_version_id}:${row.lesson_id}`))
+  const modulePositions = new Map(modules.map((module) => [module.id, module.position]))
+  const summaries: Record<string, StudentCourseProgress> = {}
+
+  for (const course of courses) {
+    const courseLessons = lessons
+      .filter((lesson) => lesson.course_version_id === course.id)
+      .sort((left, right) => (modulePositions.get(left.module_id) ?? 0) - (modulePositions.get(right.module_id) ?? 0) || left.position - right.position)
+    const completedLessons = courseLessons.filter((lesson) => completed.has(`${course.id}:${lesson.id}`)).length
+    const nextLesson = courseLessons.find((lesson) => !completed.has(`${course.id}:${lesson.id}`))
+    summaries[course.id] = {
+      courseVersionId: course.id,
+      totalLessons: courseLessons.length,
+      completedLessons,
+      percent: courseLessons.length ? Math.round(completedLessons / courseLessons.length * 100) : 0,
+      nextLessonId: nextLesson?.id ?? null,
+      nextLessonTitle: nextLesson?.title ?? null,
+    }
+  }
+  return summaries
 }
 
 export async function joinClassByCode(joinCode: string, client: SupabaseClient = getSupabaseAuthClient()): Promise<void> {

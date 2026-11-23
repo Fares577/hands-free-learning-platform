@@ -5,6 +5,8 @@
   margin: clamp(24px, 4vw, 48px) auto;
   padding: 0 0 40px;
 }
+.student-auth-workspace { font-size: 18px; line-height: 1.75; }
+.authenticated-app-shell:has(.student-auth-workspace) { font-size: 18px; line-height: 1.75; }
 .student-courses-main .education-page {
   min-height: 0;
   padding: 0;
@@ -343,3 +345,6 @@
 @media (prefers-reduced-motion: reduce) {
   .student-courses-main .destination-action { transition: none; }
 }
+
+.authenticated-app-shell:has(.student-auth-workspace) :where(p, li, label, small, time, dt, dd, span, summary, button, a, input, select, textarea) { font-size: 18px !important; }
+.authenticated-app-shell:has(.student-auth-workspace) :where(h3, h4, h5, h6) { font-size: max(16px, 1em) !important; }

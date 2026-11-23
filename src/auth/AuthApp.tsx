@@ -113,7 +113,7 @@ const workspaceNavigation: Record<WorkspaceRole, readonly WorkspaceNavItem[]> = 
   student: [
     { id: 'courses', label: 'مقرراتي', actionId: 'student.open-courses' },
     { id: 'assessments', label: 'اختباراتي', actionId: 'student.open-assessments' },
-    { id: 'classes', label: 'صفوفي', actionId: 'student.open-courses', sectionId: 'student-class-title' },
+    { id: 'classes', label: 'صفوفي', actionId: 'student.open-invitations' },
   ],
   teacher: [
     { id: 'courses', label: 'الكورسات', actionId: 'teacher.open-courses' },
@@ -199,6 +199,17 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
   const eventCounter = useRef(0)
   const voiceInput = assistive.input('voice')
   const headInput = assistive.input('head')
+  const studentActionDestinations: Record<string, string> = {
+    'student.open-courses': 'courses',
+    'student.open-assessments': 'assessments',
+    'student.open-invitations': 'classes',
+  }
+  const backDestination = assistive.state.lastAction === 'student.back-section'
+    ? assistive.state.message.includes('التقييمات') ? 'assessments' : 'courses'
+    : undefined
+  const activeNavigationItem = role === 'student'
+    ? backDestination ?? studentActionDestinations[assistive.state.lastAction] ?? activeItem
+    : activeItem
 
   function stopAssistiveInputs() {
     voiceInput.setActive(false)
@@ -229,7 +240,7 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
         key={item.id}
         type="button"
         className="app-shell-navigation-item"
-        aria-current={activeItem === item.id ? 'location' : undefined}
+        aria-current={activeNavigationItem === item.id ? 'location' : undefined}
         onClick={(event) => navigate(item, event)}
       >{item.label}</button>)}
     </nav>

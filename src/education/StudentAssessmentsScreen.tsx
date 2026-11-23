@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   loadStudentAssessmentDetail, loadStudentAssessmentReview, loadStudentAssessments, saveStudentAssessmentAnswer,
   startOrResumeAssessmentAttempt, submitStudentAssessmentAttempt, StudentAssessmentsError,
@@ -7,6 +7,7 @@ import {
 } from '../data/studentAssessmentsProvider'
 import '../App.css'
 import { useAssistiveControl } from '../assistive/AssistiveControlProvider'
+import type { AssistiveInputSource } from '../assistive/assistiveControl'
 
 type ListState = { status: 'loading' } | { status: 'success'; assessments: StudentAssessment[] } | { status: 'empty' } | { status: 'error' | 'access-denied' }
 type DetailState = { status: 'loading' } | { status: 'ready'; questions: AssessmentQuestion[] } | { status: 'error' | 'access-denied' }
@@ -16,7 +17,7 @@ function failureKind(error: unknown): 'access-denied' | 'error' {
   return error instanceof StudentAssessmentsError && error.kind === 'access-denied' ? 'access-denied' : 'error'
 }
 
-export default function StudentAssessmentsScreen({ onBack }: { onBack: () => void }) {
+export default function StudentAssessmentsScreen({ onBack }: { onBack: (source?: AssistiveInputSource) => void }) {
   const assistive = useAssistiveControl()
   const registerAssistiveHandler = assistive.registerHandler
   const [list, setList] = useState<ListState>({ status: 'loading' })
@@ -31,6 +32,7 @@ export default function StudentAssessmentsScreen({ onBack }: { onBack: () => voi
   const [savedQuestionIds, setSavedQuestionIds] = useState<string[]>([])
   const [error, setError] = useState('')
   const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const [submitConfirmationOpen, setSubmitConfirmationOpen] = useState(false)
   const activeView = !selected ? 'list' : outcome ? 'result' : attempt ? 'attempt' : 'detail'
   const previousView = useRef(activeView)
 
@@ -72,6 +74,71 @@ export default function StudentAssessmentsScreen({ onBack }: { onBack: () => voi
   const savedResponse = question ? attempt?.responses.find((response) => response.questionId === question.id) : undefined
   const currentResponse = draft?.questionId === question?.id ? draft : savedResponse
   const isSaved = Boolean(question && savedQuestionIds.includes(question.id) && draft?.questionId !== question.id)
+  const submitButtonRef = useRef<HTMLButtonElement | null>(null)
+
+  const requestSubmitConfirmation = useCallback(() => {
+    if (!attempt || submitting || saving || draft) return
+    setSubmitConfirmationOpen(true)
+  }, [attempt, draft, saving, submitting])
+
+  const cancelSubmitConfirmation = useCallback(() => {
+    setSubmitConfirmationOpen(false)
+    window.requestAnimationFrame(() => submitButtonRef.current?.focus({ preventScroll: true }))
+  }, [])
+
+  const confirmSubmission = useCallback(async () => {
+    if (!attempt || submitting || !submitConfirmationOpen) return
+    setSubmitting(true); setError('')
+    try {
+      const submitted = await submitStudentAssessmentAttempt(attempt.attempt.id)
+      setOutcome(submitted); setAttempt(null)
+      setSubmitConfirmationOpen(false)
+      setListRetry((value) => value + 1)
+    } catch (reason) {
+      if (reason instanceof StudentAssessmentsError && reason.kind === 'already-submitted') {
+        setSubmitConfirmationOpen(false)
+        setError('يبدو أن المحاولة سُلّمت بالفعل. ارجع إلى قائمة الاختبارات لتحديث النتيجة.')
+        setListRetry((value) => value + 1)
+      } else setError(messageFor(reason))
+    } finally { setSubmitting(false) }
+  }, [attempt, submitting, submitConfirmationOpen])
+
+  useEffect(() => {
+    if (!attempt || !question || detail.status !== 'ready') return
+    const cleanups: Array<() => void> = []
+    const register = (id: string, handler: () => string) => cleanups.push(registerAssistiveHandler(id, handler))
+    if (!submitConfirmationOpen && !saving && !draft && currentIndex > 0) register('student.previous-question', () => {
+      setCurrentIndex((index) => Math.max(0, index - 1))
+      return 'تم فتح السؤال السابق.'
+    })
+    if (!submitConfirmationOpen && !saving && !draft && currentIndex < detail.questions.length - 1) register('student.next-question', () => {
+      setCurrentIndex((index) => Math.min(detail.questions.length - 1, index + 1))
+      return 'تم فتح السؤال التالي.'
+    })
+    if (!submitConfirmationOpen && !saving && !draft && question.type !== 'short_answer') {
+      const actionIds = ['student.answer-first', 'student.answer-second', 'student.answer-third']
+      question.options.slice(0, actionIds.length).forEach((option, index) => register(actionIds[index], () => {
+        setResponse({ questionId: question.id, optionId: option.id, text: null })
+        return `تم اختيار الإجابة ${index + 1}.`
+      }))
+    }
+    if (submitConfirmationOpen) {
+      register('student.confirm-submit-exam', () => { void confirmSubmission(); return 'جارٍ تأكيد تسليم الاختبار.' })
+      register('student.cancel-submit-exam', () => { cancelSubmitConfirmation(); return 'أُلغي تأكيد التسليم.' })
+    } else if (!saving && !draft) {
+      register('student.request-submit-exam', () => { requestSubmitConfirmation(); return 'عُرض تأكيد التسليم داخل الصفحة.' })
+    }
+    return () => cleanups.reverse().forEach((cleanup) => cleanup())
+  }, [attempt, cancelSubmitConfirmation, confirmSubmission, currentIndex, detail, draft, question, registerAssistiveHandler, requestSubmitConfirmation, saving, submitConfirmationOpen])
+
+  useEffect(() => {
+    if (!submitConfirmationOpen) return
+    const frame = window.requestAnimationFrame(() => {
+      const heading = document.getElementById('assessment-submit-confirmation-title')
+      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }) }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [submitConfirmationOpen])
 
   async function begin() {
     if (!selected) return
@@ -98,23 +165,8 @@ export default function StudentAssessmentsScreen({ onBack }: { onBack: () => voi
     finally { setSaving(false) }
   }
 
-  async function submit() {
-    if (!attempt || submitting || !window.confirm('هل تريد تسليم الاختبار الآن؟ لن تتمكن من تعديل الإجابات بعد التسليم.')) return
-    setSubmitting(true); setError('')
-    try {
-      const submitted = await submitStudentAssessmentAttempt(attempt.attempt.id)
-      setOutcome(submitted); setAttempt(null)
-      setListRetry((value) => value + 1)
-    } catch (reason) {
-      if (reason instanceof StudentAssessmentsError && reason.kind === 'already-submitted') {
-        setError('يبدو أن المحاولة سُلّمت بالفعل. ارجع إلى قائمة الاختبارات لتحديث النتيجة.')
-        setListRetry((value) => value + 1)
-      } else setError(messageFor(reason))
-    } finally { setSubmitting(false) }
-  }
-
   function returnToList() {
-    setSelected(null); setAttempt(null); setOutcome(null); setError('')
+    setSelected(null); setAttempt(null); setOutcome(null); setSubmitConfirmationOpen(false); setError('')
     setListRetry((value) => value + 1)
   }
 
@@ -123,12 +175,12 @@ export default function StudentAssessmentsScreen({ onBack }: { onBack: () => voi
       returnToList()
       return 'تمت العودة إلى قائمة التقييمات.'
     }
-    onBack()
+    onBack('voice')
     return 'تمت العودة إلى مقرراتي.'
   }), [onBack, registerAssistiveHandler, selected])
 
   function openAssessment(assessment: StudentAssessment) {
-    setDetail({ status: 'loading' }); setError(''); setAttempt(null); setOutcome(null); setCurrentIndex(0); setDraft(null); setSavedQuestionIds([])
+    setDetail({ status: 'loading' }); setError(''); setAttempt(null); setOutcome(null); setCurrentIndex(0); setDraft(null); setSavedQuestionIds([]); setSubmitConfirmationOpen(false)
     setSelected(assessment)
   }
 
@@ -169,7 +221,13 @@ export default function StudentAssessmentsScreen({ onBack }: { onBack: () => voi
         <button className="destination-action secondary" type="button" onClick={() => { setDraft(null); setCurrentIndex((value) => Math.min(detail.questions.length - 1, value + 1)) }} disabled={currentIndex >= detail.questions.length - 1 || saving || Boolean(draft)}>التالي</button>
       </div>
       <p>الإجابات المحفوظة: {attempt.responses.length} من {detail.questions.length}.</p>
-      <button className="destination-action" type="button" onClick={submit} disabled={submitting || saving || Boolean(draft)} aria-busy={submitting}>{submitting ? 'جارٍ التسليم…' : 'تسليم الاختبار'}</button>
+      <button ref={submitButtonRef} id="request-assessment-submit" className="destination-action" type="button" onClick={requestSubmitConfirmation} disabled={submitting || saving || Boolean(draft) || submitConfirmationOpen} aria-busy={submitting}>{submitting ? 'جارٍ التسليم…' : 'تسليم الاختبار'}</button>
+    </div>}
+    {submitConfirmationOpen && <div className="action-confirmation assessment-submit-confirmation" role="alert" aria-labelledby="assessment-submit-confirmation-title">
+      <h2 id="assessment-submit-confirmation-title">تأكيد تسليم الاختبار</h2>
+      <p>هل تريد تسليم الاختبار الآن؟ لن تتمكن من تعديل الإجابات بعد التسليم.</p>
+      <button className="destination-action" type="button" onClick={() => void confirmSubmission()} disabled={submitting} aria-busy={submitting}>{submitting ? 'جارٍ التسليم…' : 'تأكيد التسليم'}</button>
+      <button className="destination-action secondary" type="button" onClick={cancelSubmitConfirmation} disabled={submitting}>إلغاء</button>
     </div>}
     {outcome && <div aria-labelledby="assessment-result-title">
       <h2 id="assessment-result-title">نتيجة الاختبار</h2>
@@ -186,17 +244,17 @@ export default function StudentAssessmentsScreen({ onBack }: { onBack: () => voi
   </section>
 
   return <section className="destination-page education-page" aria-labelledby="student-assessments-title" aria-busy={list.status === 'loading'}>
-    <button className="destination-action secondary" type="button" onClick={onBack}>العودة إلى مقرراتي</button>
+    <button className="destination-action secondary" type="button" onClick={(event) => onBack(event.detail === 0 ? 'keyboard' : 'pointer')}>العودة إلى مقرراتي</button>
     <p className="section-kicker">مساحة الطالب</p><h1 id="student-assessments-title">اختباراتي</h1>
     <p className="destination-description">الاختبارات المنشورة والمتاحة لهذا الحساب وفق صلاحيات قاعدة البيانات.</p>
     {list.status === 'loading' && <p role="status" className="education-empty">جارٍ تحميل الاختبارات…</p>}
     {list.status === 'empty' && <p role="status" className="education-empty">لا توجد اختبارات منشورة متاحة حاليًا.</p>}
     {(list.status === 'error' || list.status === 'access-denied') && <div role="alert" className="education-load-error"><p>{list.status === 'access-denied' ? 'تعذر التحقق من صلاحية الوصول.' : 'تعذر تحميل الاختبارات الآن.'}</p><button type="button" onClick={reloadList}>إعادة المحاولة</button></div>}
     {list.status === 'success' && <div className="exam-list">{list.assessments.map((assessment) => <article className="exam-card" key={assessment.id}>
-      <h2>{assessment.title}</h2><p>{assessment.description || 'اختبار منشور'} · {assessment.durationMinutes} دقيقة</p>
-      {assessment.latestAttempt?.status === 'submitted' && <p>لديك نتيجة سابقة: {assessment.latestAttempt.score} من {assessment.latestAttempt.maxScore}</p>}
-      {assessment.latestAttempt?.status === 'in_progress' && <p>لديك محاولة قيد التنفيذ.</p>}
-      <button type="button" className="destination-action" onClick={() => openAssessment(assessment)}>{assessment.latestAttempt?.status === 'in_progress' ? 'استكمال / فتح' : assessment.latestAttempt?.status === 'submitted' ? 'فتح تفاصيل الاختبار' : 'عرض التعليمات'}</button>
+      <h2>{assessment.title}</h2><p>{assessment.description || 'اختبار منشور'} · المدة {assessment.durationMinutes} دقيقة</p>
+      <p>حالة المحاولة: {assessment.latestAttempt?.status === 'in_progress' ? 'قيد التنفيذ' : assessment.latestAttempt?.status === 'submitted' ? 'تم التسليم' : assessment.latestAttempt?.status === 'abandoned' ? 'متروكة' : 'لم تبدأ بعد'}</p>
+      {assessment.latestAttempt?.status === 'submitted' && <p>النتيجة السابقة: {assessment.latestAttempt.score} من {assessment.latestAttempt.maxScore}</p>}
+      <button type="button" className="destination-action" onClick={() => openAssessment(assessment)}>{assessment.latestAttempt?.status === 'in_progress' ? 'استكمال' : assessment.latestAttempt?.status === 'submitted' ? 'فتح التفاصيل' : 'عرض التعليمات'}</button>
     </article>)}</div>}
   </section>
 }

@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { completeStudentLesson, loadStudentCourseLessons, StudentLessonsError, type StudentCourseLearning, type StudentLesson } from '../data/studentLessonsProvider'
 import type { StudentCourse } from '../data/studentCoursesProvider'
 import { useAssistiveControl } from '../assistive/AssistiveControlProvider'
+import type { AssistiveInputSource } from '../assistive/assistiveControl'
 import { extractNamedVoiceTarget, matchUniqueTitle } from '../assistive/voiceTargetMatching'
 import '../App.css'
 
 type LoadState = { status: 'loading' } | { status: 'error' } | { status: 'access-denied' } | { status: 'success' | 'empty'; data: StudentCourseLearning }
 
-export default function StudentCourseLessonsScreen({ course, onBack }: { course: StudentCourse; onBack: () => void }) {
+export default function StudentCourseLessonsScreen({ course, onBack, initialLessonId = null }: { course: StudentCourse; onBack: (source?: AssistiveInputSource) => void; initialLessonId?: string | null }) {
   const assistive = useAssistiveControl()
   const registerAssistiveHandler = assistive.registerHandler
   const [state, setState] = useState<LoadState>({ status: 'loading' })
@@ -18,6 +19,7 @@ export default function StudentCourseLessonsScreen({ course, onBack }: { course:
   const [completionMessage, setCompletionMessage] = useState('')
   const [completionError, setCompletionError] = useState(false)
   const previousLessonId = useRef(selectedLessonId)
+  const initialLessonApplied = useRef(false)
 
   useEffect(() => {
     let active = true
@@ -41,6 +43,14 @@ export default function StudentCourseLessonsScreen({ course, onBack }: { course:
     : [], [state])
   const selectedLesson = lessons.find((lesson) => lesson.id === selectedLessonId) ?? null
 
+  useEffect(() => {
+    if (initialLessonApplied.current || !initialLessonId || !lessons.length) return
+    initialLessonApplied.current = true
+    if (!lessons.some((lesson) => lesson.id === initialLessonId && !lesson.completed)) return
+    const frame = window.requestAnimationFrame(() => setSelectedLessonId(initialLessonId))
+    return () => window.cancelAnimationFrame(frame)
+  }, [initialLessonId, lessons])
+
   useEffect(() => registerAssistiveHandler('student.open-lesson-by-name', (payload) => {
     const query = extractNamedVoiceTarget(String(payload?.matchedPhrase ?? ''), 'lesson')
     if (!query) return 'اذكر اسم الدرس كاملًا بعد أمر الفتح.'
@@ -57,7 +67,7 @@ export default function StudentCourseLessonsScreen({ course, onBack }: { course:
       setConfirmLessonId(null)
       return 'تمت العودة إلى قائمة دروس المقرر.'
     }
-    onBack()
+    onBack('voice')
     return 'تمت العودة إلى قائمة المقررات.'
   }), [onBack, registerAssistiveHandler, selectedLessonId])
 
@@ -90,7 +100,7 @@ export default function StudentCourseLessonsScreen({ course, onBack }: { course:
   }
 
   return <section className="destination-page education-page student-learning-page" aria-labelledby="student-learning-title" aria-busy={state.status === 'loading'}>
-    <button type="button" className="education-back" onClick={selectedLesson ? () => { setSelectedLessonId(null); setConfirmLessonId(null) } : onBack}>
+    <button type="button" className="education-back" onClick={selectedLesson ? () => { setSelectedLessonId(null); setConfirmLessonId(null) } : (event) => onBack(event.detail === 0 ? 'keyboard' : 'pointer')}>
       {selectedLesson ? 'العودة إلى دروس المقرر' : 'العودة إلى مقرراتي'}
     </button>
     <p className="section-kicker">{course.title}</p>

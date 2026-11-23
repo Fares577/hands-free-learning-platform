@@ -16,13 +16,13 @@ const compiled = ts.transpile(source, { module: ts.ModuleKind.ESNext, target: ts
 
 await writeFile(modulePath, compiled, 'utf8')
 await writeFile(authStubPath, 'export function getSupabaseAuthClient() { throw new Error("unexpected default client") }\n', 'utf8')
-const { loadStudentCourses, StudentCoursesError } = await import(pathToFileURL(modulePath).href)
+const { loadStudentCourses, loadStudentCourseProgress, StudentCoursesError } = await import(pathToFileURL(modulePath).href)
 
 after(async () => {
   await Promise.all([rm(modulePath, { force: true }), rm(authStubPath, { force: true })])
 })
 
-function fakeClient({ userId = 'student-a', enrollments = [], publicCourses = [], assignments = [], errors = {} } = {}) {
+function fakeClient({ userId = 'student-a', enrollments = [], publicCourses = [], assignments = [], modules = [], lessons = [], completions = [], errors = {} } = {}) {
   const calls = []
   const client = {
     auth: { getUser: async () => ({ data: { user: userId ? { id: userId } : null }, error: null }) },
@@ -35,6 +35,7 @@ function fakeClient({ userId = 'student-a', enrollments = [], publicCourses = []
         eq(column, value) { filters.push(['eq', column, value]); return query },
         is(column, value) { filters.push(['is', column, value]); return query },
         in(column, value) { filters.push(['in', column, value]); return query },
+        order() { return query },
         then(resolveResult, rejectResult) {
           if (errors[table]) return Promise.resolve({ data: null, error: errors[table] }).then(resolveResult, rejectResult)
           const eq = (column) => filters.find(([kind, key]) => kind === 'eq' && key === column)?.[2]
@@ -43,6 +44,9 @@ function fakeClient({ userId = 'student-a', enrollments = [], publicCourses = []
           if (table === 'class_enrollments') data = enrollments.filter((row) => row.student_id === eq('student_id') && row.status === eq('status'))
           if (table === 'course_versions') data = publicCourses.filter((row) => row.status === eq('status') && row.courses?.scope === eq('courses.scope'))
           if (table === 'class_courses') data = assignments.filter((row) => inValues('class_id').includes(row.class_id) && row.unassigned_at === null && row.course_version?.status === eq('course_version.status'))
+          if (table === 'course_modules') data = modules.filter((row) => inValues('course_version_id').includes(row.course_version_id))
+          if (table === 'lessons') data = lessons.filter((row) => inValues('course_version_id').includes(row.course_version_id) && row.archived_at == null)
+          if (table === 'lesson_completions') data = completions.filter((row) => row.student_id === eq('student_id') && inValues('course_version_id').includes(row.course_version_id))
           return Promise.resolve({ data, error: null }).then(resolveResult, rejectResult)
         },
       }
@@ -111,4 +115,34 @@ test('scopes enrollment lookup to the current user and cannot mix another studen
 test('treats a missing authenticated user as access denied', async () => {
   const { client } = fakeClient({ userId: null })
   await assert.rejects(loadStudentCourses(client), (error) => error instanceof StudentCoursesError && error.kind === 'access-denied')
+})
+
+test('builds progress summaries in module and lesson order and returns the next incomplete lesson', async () => {
+  const { client, calls } = fakeClient({
+    modules: [{ id: 'module-2', course_version_id: 'course-v1', position: 2 }, { id: 'module-1', course_version_id: 'course-v1', position: 1 }],
+    lessons: [
+      { id: 'lesson-3', course_version_id: 'course-v1', module_id: 'module-2', title: 'الدرس الثالث', position: 1 },
+      { id: 'lesson-2', course_version_id: 'course-v1', module_id: 'module-1', title: 'الدرس الثاني', position: 2 },
+      { id: 'lesson-1', course_version_id: 'course-v1', module_id: 'module-1', title: 'الدرس الأول', position: 1 },
+    ],
+    completions: [
+      { student_id: 'student-a', course_version_id: 'course-v1', lesson_id: 'lesson-1' },
+      { student_id: 'student-a', course_version_id: 'course-v1', lesson_id: 'lesson-3' },
+      { student_id: 'student-other', course_version_id: 'course-v1', lesson_id: 'lesson-2' },
+    ],
+  })
+  const result = await loadStudentCourseProgress([
+    { id: 'course-v1', courseId: 'course-1', title: 'مقرر', description: '', iconKey: null, source: 'public' },
+    { id: 'course-empty', courseId: 'course-2', title: 'مقرر بلا دروس', description: '', iconKey: null, source: 'class' },
+  ], client)
+  assert.deepEqual(result['course-v1'], { courseVersionId: 'course-v1', totalLessons: 3, completedLessons: 2, percent: 67, nextLessonId: 'lesson-2', nextLessonTitle: 'الدرس الثاني' })
+  assert.deepEqual(result['course-empty'], { courseVersionId: 'course-empty', totalLessons: 0, completedLessons: 0, percent: 0, nextLessonId: null, nextLessonTitle: null })
+  assert.ok(calls.find((call) => call.table === 'lesson_completions').filters.some(([kind, column, value]) => kind === 'eq' && column === 'student_id' && value === 'student-a'))
+})
+
+test('does not expose course progress after lesson RLS denies the current student', async () => {
+  const { client } = fakeClient({ errors: { lessons: { status: 403, code: '42501' } } })
+  await assert.rejects(loadStudentCourseProgress([
+    { id: 'course-v1', courseId: 'course-1', title: 'مقرر', description: '', iconKey: null, source: 'public' },
+  ], client), (error) => error instanceof StudentCoursesError && error.kind === 'access-denied')
 })
