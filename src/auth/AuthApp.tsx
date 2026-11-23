@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { lazy } from 'react'
 
@@ -12,6 +12,7 @@ import { ADMIN_ASSISTIVE_ACTIONS, STUDENT_ASSISTIVE_ACTIONS, TEACHER_ASSISTIVE_A
 import VoiceControl from '../VoiceControl'
 import { useAssistiveControl } from '../assistive/AssistiveControlProvider'
 import './AuthApp.css'
+import './AppShell.css'
 
 type AuthPanel = 'login' | 'register' | 'email-pending' | 'forgot-password' | 'reset-password' | 'terms' | 'privacy'
 type MfaGate = 'loading' | 'challenge' | 'enroll' | 'ready' | 'error'
@@ -99,15 +100,49 @@ function AuthCard({ children, aside }: { children: ReactNode; aside?: ReactNode 
   </main>
 }
 
-function AccountBar({ snapshot, onSignOut, busy }: { snapshot: AccountSnapshot; onSignOut: () => void; busy: boolean }) {
+type WorkspaceRole = 'student' | 'teacher' | 'administrator'
+type WorkspaceNavItem = { id: string; label: string; actionId: string; sectionId?: string }
+
+const workspaceRoleLabels: Record<WorkspaceRole, string> = {
+  student: 'طالب',
+  teacher: 'معلم',
+  administrator: 'مسؤول',
+}
+
+const workspaceNavigation: Record<WorkspaceRole, readonly WorkspaceNavItem[]> = {
+  student: [
+    { id: 'courses', label: 'مقرراتي', actionId: 'student.open-courses' },
+    { id: 'assessments', label: 'اختباراتي', actionId: 'student.open-assessments' },
+    { id: 'classes', label: 'صفوفي', actionId: 'student.open-courses', sectionId: 'student-class-title' },
+  ],
+  teacher: [
+    { id: 'courses', label: 'الكورسات', actionId: 'teacher.open-courses' },
+    { id: 'content', label: 'المحتوى', actionId: 'teacher.open-content', sectionId: 'teacher-content' },
+    { id: 'assessments', label: 'الاختبارات', actionId: 'teacher.open-assessments', sectionId: 'teacher-assessments' },
+    { id: 'classes', label: 'الفصول', actionId: 'teacher.open-classes' },
+  ],
+  administrator: [
+    { id: 'teacher-applications', label: 'طلبات المعلمين', actionId: 'administrator.open-teacher-applications' },
+    { id: 'course-reviews', label: 'مراجعة المقررات', actionId: 'administrator.open-course-reviews' },
+  ],
+}
+
+function AccountBar({ snapshot, role, onSignOut, onEmergencyStop, busy }: {
+  snapshot: AccountSnapshot
+  role?: WorkspaceRole
+  onSignOut: () => void
+  onEmergencyStop?: () => void
+  busy: boolean
+}) {
   return <header className="account-session-bar">
     <Brand />
-    <div className="account-session-user"><span>{snapshot.profile.display_name}</span><small>{snapshot.user.email}</small></div>
+    <div className="account-session-user"><span>{snapshot.profile.display_name}</span><small>{role ? `${workspaceRoleLabels[role]} · ` : ''}{snapshot.user.email}</small></div>
+    {onEmergencyStop && <Button className="account-button account-button-emergency" type="button" onClick={onEmergencyStop}>إيقاف طارئ</Button>}
     <Button className="account-button account-button-quiet" type="button" onClick={onSignOut} busy={busy}>تسجيل الخروج</Button>
   </header>
 }
 
-function WorkspaceVoiceControl() {
+function WorkspaceVoiceControl({ emergencyStopVersion }: { emergencyStopVersion: number }) {
   const assistive = useAssistiveControl()
   const [expanded, setExpanded] = useState(false)
   const voiceInput = assistive.input('voice')
@@ -143,12 +178,66 @@ function WorkspaceVoiceControl() {
         onBackNavigation={() => 'لا يوجد قسم سابق محفوظ.'}
         onCancel={() => 'لا يوجد إجراء معلّق لإلغائه.'}
         onEducationCommand={() => 'هذا الأمر غير متاح داخل مساحة الحساب.'}
-        emergencyStopVersion={0}
+        emergencyStopVersion={emergencyStopVersion}
         onAssistiveIntent={(intent, phrase) => assistive.dispatchVoiceIntent(intent, `workspace:${intent}:${phrase}`, { matchedPhrase: phrase }).message}
         onInputActiveChange={voiceInput.setActive}
       />
     </div>}
   </section>
+}
+
+function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
+  snapshot: AccountSnapshot
+  role: WorkspaceRole
+  onSignOut: () => void
+  signOutBusy: boolean
+  children: ReactNode
+}) {
+  const assistive = useAssistiveControl()
+  const [activeItem, setActiveItem] = useState(workspaceNavigation[role][0].id)
+  const [emergencyStopVersion, setEmergencyStopVersion] = useState(0)
+  const eventCounter = useRef(0)
+  const voiceInput = assistive.input('voice')
+  const headInput = assistive.input('head')
+
+  function stopAssistiveInputs() {
+    voiceInput.setActive(false)
+    headInput.setActive(false)
+    setEmergencyStopVersion((version) => version + 1)
+  }
+
+  function navigate(item: WorkspaceNavItem, event: MouseEvent<HTMLButtonElement>) {
+    const source = event.detail === 0 ? 'keyboard' : 'pointer'
+    const input = assistive.input(source)
+    const destination = role === 'teacher' && item.sectionId && !document.getElementById(item.sectionId)
+      ? workspaceNavigation.teacher[0]
+      : item
+    const eventId = `app-shell:${role}:${destination.id}:${++eventCounter.current}`
+    setActiveItem(destination.id)
+    input.invoke(destination.actionId, eventId)
+    if (destination.sectionId) {
+      window.requestAnimationFrame(() => {
+        input.invoke(`${role}.focus-workspace-section`, `${eventId}:section`, { sectionId: destination.sectionId })
+      })
+    }
+  }
+
+  return <div className="authenticated-app-shell" dir="rtl">
+    <AccountBar snapshot={snapshot} role={role} onSignOut={onSignOut} onEmergencyStop={stopAssistiveInputs} busy={signOutBusy} />
+    <nav className="app-shell-navigation" aria-label="التنقل الرئيسي">
+      {workspaceNavigation[role].map((item) => <button
+        key={item.id}
+        type="button"
+        className="app-shell-navigation-item"
+        aria-current={activeItem === item.id ? 'location' : undefined}
+        onClick={(event) => navigate(item, event)}
+      >{item.label}</button>)}
+    </nav>
+    <div id="app-shell-workspace" className="app-shell-workspace">{children}</div>
+    <aside className="app-shell-assistive-dock" aria-label="أدوات التحكم المساعدة">
+      <WorkspaceVoiceControl emergencyStopVersion={emergencyStopVersion} />
+    </aside>
+  </div>
 }
 
 export default function AuthApp() {
@@ -452,10 +541,10 @@ export default function AuthApp() {
           <Button className="account-button account-button-quiet" type="button" onClick={handleSignOut} busy={busy}>إلغاء وتسجيل الخروج</Button>
         </section>
       </AuthCard>
-      if (mfaGate === 'ready') return <AssistiveControlProvider role="administrator" page="administrator.workspace" actions={ADMIN_ASSISTIVE_ACTIONS}><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><WorkspaceVoiceControl /><AdminReviewDashboard /></AssistiveControlProvider>
+      if (mfaGate === 'ready') return <AssistiveControlProvider role="administrator" page="administrator.workspace" actions={ADMIN_ASSISTIVE_ACTIONS}><AppShell snapshot={snapshot} role="administrator" onSignOut={handleSignOut} signOutBusy={busy}><AdminReviewDashboard /></AppShell></AssistiveControlProvider>
     }
 
-    if (destination === 'teacher') return <AssistiveControlProvider role="teacher" page="teacher.workspace" actions={TEACHER_ASSISTIVE_ACTIONS}><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><WorkspaceVoiceControl /><TeacherDashboard /></AssistiveControlProvider>
+    if (destination === 'teacher') return <AssistiveControlProvider role="teacher" page="teacher.workspace" actions={TEACHER_ASSISTIVE_ACTIONS}><AppShell snapshot={snapshot} role="teacher" onSignOut={handleSignOut} signOutBusy={busy}><TeacherDashboard /></AppShell></AssistiveControlProvider>
 
     if (destination === 'teacher-pending') return <><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><main className="role-scaffold"><p className="account-eyebrow">طلب اعتماد المعلم</p><h1>طلبك قيد المراجعة</h1><p>لا يملك الحساب صلاحيات التدريس حتى تعتمد الإدارة الطلب.</p><dl className="application-summary"><div><dt>التخصص</dt><dd>{latestApplication?.subject_area}</dd></div><div><dt>الحالة</dt><dd>قيد المراجعة</dd></div></dl>{formError && <Notice kind="error">{formError}</Notice>}</main></>
 
@@ -463,9 +552,7 @@ export default function AuthApp() {
       <form className="account-form application-form" onSubmit={(event) => handleTeacherApplication(event, true)}><Field id="resubmit-subject" name="subject" label="مجال التخصص" defaultValue={latestApplication?.subject_area} required minLength={2} maxLength={120} /><div className="account-field"><label htmlFor="resubmit-qualifications">المؤهلات والخبرة</label><textarea id="resubmit-qualifications" name="qualifications" defaultValue={latestApplication?.qualifications ?? ''} required minLength={10} maxLength={8000} rows={5} /></div><Button className="account-button" type="submit" busy={applicationBusy}>إعادة تقديم الطلب</Button></form>
       {formError && <Notice kind="error">{formError}</Notice>}</main></>
 
-    if (destination === 'student') return <AssistiveControlProvider role="student" page="student.workspace" actions={STUDENT_ASSISTIVE_ACTIONS}><div className="student-auth-workspace">
-      <AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} />
-      <WorkspaceVoiceControl />
+    if (destination === 'student') return <AssistiveControlProvider role="student" page="student.workspace" actions={STUDENT_ASSISTIVE_ACTIONS}><AppShell snapshot={snapshot} role="student" onSignOut={handleSignOut} signOutBusy={busy}><div className="student-auth-workspace">
       <main className="student-courses-main"><StudentCoursesScreen /></main>
       <section className="student-account-actions" aria-labelledby="teacher-application-title">
         <h2 id="teacher-application-title">هل ترغب في التدريس؟</h2>
@@ -476,7 +563,7 @@ export default function AuthApp() {
         </form>}
         {notice && <Notice kind="success">{notice}</Notice>}{formError && <Notice kind="error">{formError}</Notice>}
       </section>
-    </div></AssistiveControlProvider>
+    </div></AppShell></AssistiveControlProvider>
 
 
 

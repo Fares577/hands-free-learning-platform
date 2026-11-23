@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   addDraftAssessmentQuestion, createDraftAssessment, createDraftCourse, createDraftLesson, createDraftModule,
   loadManagedCourses, loadTeacherWorkspace, saveDraftLessonContent, submitTeacherCourseForReview,
@@ -66,7 +66,6 @@ export default function TeacherDashboard() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const assistiveEventCounter = useRef(0)
   const sectionHistoryRef = useRef<string[]>([])
   const focusedSectionRef = useRef<string | null>(null)
 
@@ -118,18 +117,6 @@ export default function TeacherDashboard() {
   const selectedVersion: ManagedCourseVersion | null = selectedCourse?.versions.find((version) => version.id === versionId) ?? null
   const selectedLesson = workspace?.lessons.find((lesson) => lesson.id === lessonId) ?? null
   const selectedLessonSupportsSimpleEdit = Boolean(selectedLesson && selectedLesson.contents.length <= 1 && selectedLesson.contents.every((content) => content.contentType === 'text' && content.position === 1))
-
-  function focusWorkspaceSection(event: MouseEvent<HTMLAnchorElement>) {
-    const sectionId = event.currentTarget.hash.slice(1)
-    const source = event.detail === 0 ? 'keyboard' : 'pointer'
-    const actionId: Record<string, string> = {
-      'teacher-courses': 'teacher.open-courses',
-      'teacher-content': 'teacher.open-content',
-      'teacher-assessments': 'teacher.open-assessments',
-      'teacher-classes': 'teacher.open-classes',
-    }
-    assistive.input(source).invoke(actionId[sectionId] ?? 'teacher.focus-workspace-section', `teacher:${sectionId}:${++assistiveEventCounter.current}`, { sectionId })
-  }
 
   async function refreshWorkspace(version: ManagedCourseVersion) {
     setWorkspaceStatus('loading')
@@ -216,12 +203,6 @@ export default function TeacherDashboard() {
       <p className="account-eyebrow">حساب المعلم المعتمد</p><h1 id="teacher-dashboard-title">مساحة المعلم</h1>
       <p>تُعرض المقررات المملوكة لهذا الحساب فقط. التحرير متاح للمسودات؛ النشر والاعتماد من مسار المراجعة الإداري.</p>
     </header>
-    <nav className="teacher-workspace-nav" aria-label="أقسام مساحة المعلم">
-      <a href="#teacher-courses" onClick={focusWorkspaceSection}>الكورسات</a>
-      <a href={selectedVersion ? '#teacher-content' : '#teacher-courses'} onClick={focusWorkspaceSection}>محتوى الكورس</a>
-      <a href={selectedVersion && ['draft', 'published'].includes(selectedVersion.status) ? '#teacher-assessments' : '#teacher-courses'} onClick={focusWorkspaceSection}>الاختبارات</a>
-      <a href="#teacher-classes" onClick={focusWorkspaceSection}>الفصول</a>
-    </nav>
     {loadStatus === 'loading' && <p role="status">جارٍ تحميل مقرراتك…</p>}
     {loadStatus === 'access-denied' && <p role="alert">تعذر التحقق من صلاحية المعلم. تأكد من اعتماد الحساب.</p>}
     {loadStatus === 'error' && <div role="alert">تعذر تحميل المقررات. <button type="button" onClick={() => setReload((value) => value + 1)}>إعادة المحاولة</button></div>}

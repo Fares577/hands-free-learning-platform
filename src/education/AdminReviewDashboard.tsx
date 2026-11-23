@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AdminReviewError, assertAdministratorAal2, decideCourseReview, loadAdminReviewQueue,
   loadReviewDetails, publishApprovedCourse, type ReviewDetails, type ReviewQueueItem,
@@ -35,7 +35,6 @@ export default function AdminReviewDashboard() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const returnFocusRef = useRef<HTMLButtonElement | null>(null)
-  const assistiveEventCounter = useRef(0)
   const sectionHistoryRef = useRef<string[]>([])
   const focusedSectionRef = useRef<string | null>(null)
 
@@ -73,13 +72,6 @@ export default function AdminReviewDashboard() {
     if (!selected) return
     document.getElementById('admin-review-detail-title')?.focus()
   }, [selected])
-
-  function focusAdminSection(event: MouseEvent<HTMLAnchorElement>) {
-    const sectionId = event.currentTarget.hash.slice(1)
-    const source = event.detail === 0 ? 'keyboard' : 'pointer'
-    const actionId = sectionId === 'admin-teacher-applications' ? 'administrator.open-teacher-applications' : 'administrator.open-course-reviews'
-    assistive.input(source).invoke(actionId, `administrator:${sectionId}:${++assistiveEventCounter.current}`, { sectionId })
-  }
 
   function focusQueueHeading() {
     window.requestAnimationFrame(() => document.getElementById('admin-course-reviews-title')?.focus())
@@ -146,10 +138,6 @@ export default function AdminReviewDashboard() {
   return <main className="role-scaffold management-dashboard admin-workspace" aria-labelledby="admin-dashboard-title" aria-busy={status === 'loading'}>
     <header className="admin-workspace-header"><p className="account-eyebrow">مساحة الإدارة · تتطلب AAL2</p><h1 id="admin-dashboard-title">مراجعة المحتوى والطلبات</h1>
     <p>تُراجع طلبات المعلمين وإصدارات الكورسات من هنا. يُعاد التحقق من الدور ومستوى AAL2 قبل تحميل التفاصيل وقبل كل قرار.</p></header>
-    <nav className="admin-workspace-nav" aria-label="أقسام مراجعة الإدارة">
-      <a href="#admin-teacher-applications" onClick={focusAdminSection}>طلبات المعلمين</a>
-      <a href="#admin-course-reviews" onClick={focusAdminSection}>مراجعة الكورسات</a>
-    </nav>
     <TeacherApplicationsPanel />
     <section id="admin-course-reviews" className="management-panel admin-section" aria-labelledby="admin-course-reviews-title" aria-busy={status === 'loading'}>
     <div className="admin-section-heading"><div><p className="admin-section-kicker">مراجعة الكورسات</p><h2 id="admin-course-reviews-title" tabIndex={-1}>إصدارات بانتظار الإجراء</h2></div><button className="destination-action secondary admin-refresh" type="button" onClick={refreshQueue} disabled={status === 'loading'}>تحديث القائمة</button></div>

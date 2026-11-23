@@ -7,11 +7,18 @@ const voiceSource = await readFile(new URL('../src/VoiceControl.tsx', import.met
 const providerSource = await readFile(new URL('../src/assistive/AssistiveControlProvider.tsx', import.meta.url), 'utf8')
 const registrySource = await readFile(new URL('../src/assistive/roleActions.ts', import.meta.url), 'utf8')
 
-test('production voice UI appears only in student, approved teacher, and AAL2 administrator workspaces', () => {
-  assert.equal((authSource.match(/<WorkspaceVoiceControl\s*\/>/g) ?? []).length, 3)
-  assert.match(authSource, /destination === 'student'[\s\S]*?<WorkspaceVoiceControl\s*\/>[\s\S]*?<StudentCoursesScreen\s*\/>/)
-  assert.match(authSource, /destination === 'teacher'[\s\S]*?role="teacher"[\s\S]*?<WorkspaceVoiceControl\s*\/>[\s\S]*?<TeacherDashboard\s*\/>/)
-  assert.match(authSource, /mfaGate === 'ready'[\s\S]*?role="administrator"[\s\S]*?<WorkspaceVoiceControl\s*\/>[\s\S]*?<AdminReviewDashboard\s*\/>/)
+test('production role workspaces share the authenticated shell and persistent voice dock', () => {
+  assert.equal((authSource.match(/<AppShell snapshot=/g) ?? []).length, 3)
+  assert.match(authSource, /<WorkspaceVoiceControl emergencyStopVersion=\{emergencyStopVersion\}\s*\/>/)
+  assert.match(authSource, /destination === 'student'[\s\S]*?role="student"[\s\S]*?<StudentCoursesScreen\s*\/>/)
+  assert.match(authSource, /destination === 'teacher'[\s\S]*?role="teacher"[\s\S]*?<TeacherDashboard\s*\/>/)
+  assert.match(authSource, /mfaGate === 'ready'[\s\S]*?role="administrator"[\s\S]*?<AdminReviewDashboard\s*\/>/)
+  assert.match(authSource, /onClick=\{onEmergencyStop\}>إيقاف طارئ/)
+  assert.match(authSource, /setEmergencyStopVersion\(\(version\) => version \+ 1\)/)
+  for (const label of ['مقرراتي', 'اختباراتي', 'صفوفي', 'الكورسات', 'المحتوى', 'الاختبارات', 'الفصول', 'طلبات المعلمين', 'مراجعة المقررات']) {
+    assert.ok(authSource.includes(`label: '${label}'`), `Expected AppShell navigation label: ${label}`)
+  }
+  assert.match(authSource, /focus-workspace-section`/)
 })
 
 test('workspace voice requests go through the current role action registry and context dispatcher', () => {

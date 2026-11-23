@@ -1,0 +1,129 @@
+.authenticated-app-shell {
+  min-height: 100svh;
+  padding-block-end: 104px;
+  color: var(--text);
+  background: var(--background);
+}
+
+.authenticated-app-shell .account-session-bar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--z-sticky);
+  flex-wrap: wrap;
+  border-block-end-color: var(--border);
+  background: var(--surface);
+}
+
+.authenticated-app-shell .account-session-user small { direction: rtl; }
+.authenticated-app-shell .account-button-emergency {
+  min-height: 56px;
+  border-color: #a83d37;
+  color: #fff;
+  background: #a83d37;
+}
+.authenticated-app-shell .account-button-emergency:hover:not(:disabled) { border-color: #842e29; background: #842e29; }
+.authenticated-app-shell .account-button-quiet { min-height: 56px; }
+
+.app-shell-navigation {
+  display: flex;
+  width: min(100%, 1320px);
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-inline: auto;
+  padding: var(--space-4) clamp(14px, 3vw, 30px);
+}
+
+.app-shell-navigation-item {
+  min-width: 140px;
+  min-height: 56px;
+  flex: 1 1 auto;
+  padding: 10px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--primary);
+  background: var(--surface);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+.app-shell-navigation-item:hover { border-color: var(--primary); background: var(--surface-muted); }
+.app-shell-navigation-item[aria-current='page'] { border-color: var(--primary); color: #fff; background: var(--primary); }
+
+.app-shell-workspace { min-width: 0; }
+.authenticated-app-shell button { min-height: 56px; }
+.authenticated-app-shell button.secondary,
+.authenticated-app-shell button.account-button-secondary,
+.authenticated-app-shell button.account-button-quiet { min-height: 48px; }
+.authenticated-app-shell .student-courses-main { margin-block-start: 10px; }
+.authenticated-app-shell .teacher-workspace,
+.authenticated-app-shell .admin-workspace { margin-block-start: 10px; }
+.authenticated-app-shell button.destination-action:not(.secondary) { min-height: 56px; }
+.authenticated-app-shell button.destination-action.secondary { min-height: 48px; }
+.authenticated-app-shell .account-button-secondary { min-height: 48px; }
+.authenticated-app-shell .management-dashboard input,
+.authenticated-app-shell .management-dashboard select,
+.authenticated-app-shell .management-dashboard textarea,
+.authenticated-app-shell .student-course-search input,
+.authenticated-app-shell .student-courses-main input,
+.authenticated-app-shell .student-courses-main select,
+.authenticated-app-shell .student-courses-main textarea { min-height: 48px; }
+.authenticated-app-shell :where(button, a, input, select, textarea, summary):focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
+}
+
+.app-shell-assistive-dock {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: var(--z-overlay);
+  max-height: min(68svh, 620px);
+  overflow-y: auto;
+  border-block-start: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 -8px 28px rgb(30 40 38 / 12%);
+}
+.app-shell-assistive-dock .assistive-voice-workspace {
+  width: min(100%, 1320px);
+  margin: 0 auto;
+  padding: 10px clamp(14px, 3vw, 30px);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.app-shell-assistive-dock .assistive-voice-workspace-heading button { min-height: 48px; }
+.app-shell-assistive-dock .assistive-voice-workspace-panel { padding-block-end: 12px; }
+
+@media (max-width: 680px) {
+  .authenticated-app-shell { padding-block-end: 102px; }
+  .authenticated-app-shell .account-session-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px 14px;
+  }
+  .authenticated-app-shell .account-session-bar .account-brand { grid-column: 1; grid-row: 1; margin: 0; }
+  .authenticated-app-shell .account-session-user { min-width: 0; grid-column: 2; grid-row: 1; }
+  .authenticated-app-shell .account-session-user span,
+  .authenticated-app-shell .account-session-user small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .authenticated-app-shell .account-session-bar .account-button-emergency { grid-column: 1; grid-row: 2; }
+  .authenticated-app-shell .account-session-bar .account-button-quiet { grid-column: 2; grid-row: 2; }
+  .authenticated-app-shell .account-session-bar .account-button { width: 100%; min-height: 56px; padding-inline: 8px; font-size: 12px; }
+  .app-shell-navigation {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding-block: 12px;
+  }
+  .app-shell-navigation-item { min-width: 0; width: 100%; min-height: 56px; padding-inline: 8px; }
+  .app-shell-assistive-dock { max-height: min(72svh, 620px); }
+}
+
+@media (max-width: 380px) {
+  .app-shell-navigation { grid-template-columns: minmax(0, 1fr); }
+  .authenticated-app-shell .account-session-bar .account-brand small { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell-navigation-item { transition: none; }
+}
