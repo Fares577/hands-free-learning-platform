@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { lazy } from 'react'
 
 const StudentCoursesScreen = lazy(() => import('../education/StudentCoursesScreen'))
 const TeacherDashboard = lazy(() => import('../education/TeacherDashboard'))
 const AdminReviewDashboard = lazy(() => import('../education/AdminReviewDashboard'))
+const HeadTrackingControl = lazy(() => import('../HeadTrackingTester'))
 import { authService, AuthenticationError, type AccountSnapshot } from './authService'
 import { resolveAccountDestination } from './authRouting'
 import { AssistiveControlProvider } from '../assistive/AssistiveControlProvider'
@@ -187,6 +188,41 @@ function WorkspaceVoiceControl({ emergencyStopVersion }: { emergencyStopVersion:
   </section>
 }
 
+function WorkspaceHeadTracking({ role, expanded, onToggle, emergencyStopVersion, stopHandleRef }: {
+  role: WorkspaceRole
+  expanded: boolean
+  onToggle: () => void
+  emergencyStopVersion: number
+  stopHandleRef: { current: (() => void) | null }
+}) {
+  const assistive = useAssistiveControl()
+  const headInput = assistive.input('head')
+  const activateTarget = useCallback((target: HTMLElement, eventId: string) => {
+    return headInput.invoke(`${role}.activate-visible-target`, eventId, { target })
+  }, [headInput, role])
+  return <section className="assistive-head-workspace" aria-label="التحكم الاختياري بتتبّع الرأس">
+    <div className="assistive-voice-workspace-heading">
+      <div><strong>تتبّع الرأس</strong><span>{assistive.state.activeSources.includes('head') ? 'التتبع نشط' : 'التتبع متوقف'}</span></div>
+      <button type="button" className="account-button account-button-secondary" aria-expanded={expanded} aria-controls="workspace-head-panel" onClick={onToggle}>
+        {expanded ? 'إخفاء إعداد تتبّع الرأس' : 'إعداد تتبّع الرأس'}
+      </button>
+    </div>
+    {expanded && <div id="workspace-head-panel" className="assistive-head-workspace-panel">
+      <HeadTrackingControl
+        workspaceMode
+        onClose={onToggle}
+        emergencyStopVersion={emergencyStopVersion}
+        cancelRequest={0}
+        routeKey={role}
+        targetScopeSelector="#app-shell-navigation, #app-shell-workspace"
+        stopHandleRef={stopHandleRef}
+        onActivateTarget={activateTarget}
+        onInputActiveChange={headInput.setActive}
+      />
+    </div>}
+  </section>
+}
+
 function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
   snapshot: AccountSnapshot
   role: WorkspaceRole
@@ -197,6 +233,9 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
   const assistive = useAssistiveControl()
   const [activeItem, setActiveItem] = useState(workspaceNavigation[role][0].id)
   const [emergencyStopVersion, setEmergencyStopVersion] = useState(0)
+  const [headTrackingExpanded, setHeadTrackingExpanded] = useState(false)
+  const headTrackingStopRef = useRef<(() => void) | null>(null)
+  const headActivationRef = useRef(false)
   const eventCounter = useRef(0)
   const voiceInput = assistive.input('voice')
   const headInput = assistive.input('head')
@@ -223,14 +262,24 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
     ? backDestination ?? studentActionDestinations[assistive.state.lastAction] ?? activeItem
     : role === 'teacher' ? teacherActionDestinations[assistive.state.lastAction] ?? activeItem : adminActionDestinations[assistive.state.lastAction] ?? activeItem
 
+  const registerHandler = assistive.registerHandler
+  useEffect(() => registerHandler(`${role}.activate-visible-target`, (payload) => {
+    const target = payload?.target as HTMLElement | undefined
+    if (!target?.isConnected || typeof target.click !== 'function') return 'العنصر لم يعد متاحًا؛ لم يتم تفعيله.'
+    headActivationRef.current = true
+    try { target.click() } finally { headActivationRef.current = false }
+    return 'تم تفعيل العنصر المركّز.'
+  }), [registerHandler, role])
+
   function stopAssistiveInputs() {
+    headTrackingStopRef.current?.()
     voiceInput.setActive(false)
     headInput.setActive(false)
     setEmergencyStopVersion((version) => version + 1)
   }
 
   function navigate(item: WorkspaceNavItem, event: MouseEvent<HTMLButtonElement>) {
-    const source = event.detail === 0 ? 'keyboard' : 'pointer'
+    const source = headActivationRef.current ? 'head' : event.detail === 0 ? 'keyboard' : 'pointer'
     const input = assistive.input(source)
     const destination = role === 'teacher' && item.sectionId && !document.getElementById(item.sectionId)
       ? workspaceNavigation.teacher[0]
@@ -247,7 +296,7 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
 
   return <div className="authenticated-app-shell" dir="rtl">
     <AccountBar snapshot={snapshot} role={role} onSignOut={onSignOut} onEmergencyStop={stopAssistiveInputs} busy={signOutBusy} />
-    <nav className="app-shell-navigation" aria-label="التنقل الرئيسي">
+    <nav id="app-shell-navigation" className="app-shell-navigation" aria-label="التنقل الرئيسي">
       {workspaceNavigation[role].map((item) => <button
         key={item.id}
         type="button"
@@ -259,6 +308,7 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
     <div id="app-shell-workspace" className="app-shell-workspace">{children}</div>
     <aside className="app-shell-assistive-dock" aria-label="أدوات التحكم المساعدة">
       <WorkspaceVoiceControl emergencyStopVersion={emergencyStopVersion} />
+      <WorkspaceHeadTracking role={role} expanded={headTrackingExpanded} onToggle={() => setHeadTrackingExpanded((value) => !value)} emergencyStopVersion={emergencyStopVersion} stopHandleRef={headTrackingStopRef} />
     </aside>
   </div>
 }

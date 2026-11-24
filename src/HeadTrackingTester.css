@@ -89,6 +89,8 @@
 .head-start-button:hover:not(:disabled), .head-calibration-row button:hover:not(:disabled) { background: var(--primary-dark); }
 .head-tracking-page :where(.head-instructions, .head-privacy-note, .head-feedback, .head-nav-hint, .head-keyboard-hint, .head-status-list p) { font-size: max(12px, 1em); }
 .head-tracking-page { min-width: 0; color: var(--text); }
+.head-tracking-workspace-mode { max-width: 1320px; margin: 0 auto; border: 0; border-radius: 0; box-shadow: none; }
+.head-session-state { padding: 10px 12px; border-inline-start: 4px solid var(--focus-ring); border-radius: var(--radius-sm); color: var(--text); background: var(--surface-muted); line-height: var(--line-body); }
 .head-tracking-page :where(button, a, input, textarea, select):focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-offset); }
 .head-tracking-card { min-width: 0; }
 .head-video-frame { min-height: clamp(220px, 30vw, 340px); border: 1px solid var(--border); }

@@ -118,3 +118,37 @@ test('production role registries do not contain or authorize Demo commands', () 
   assert.equal(dispatcher.dispatch({ actionId: 'demo.navigate', source: 'voice', eventId: 'demo-leak', payload: { page: 'courses' } }).status, 'rejected')
   for (const forbidden of ['approve-teacher', 'publish-course', 'delete-record', 'submit-exam']) assert.equal(productionRegistry.get(forbidden), undefined)
 })
+
+test('head activation accepts only visible enabled targets in the authenticated workspace', () => {
+  const action = roles.STUDENT_ASSISTIVE_ACTIONS.get('student.activate-visible-target')
+  assert.ok(action)
+  const originalWindow = globalThis.window
+  globalThis.window = { innerHeight: 800, innerWidth: 1200, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) }
+  const makeTarget = ({ scope = true, hidden = false, disabled = false } = {}) => ({
+    isConnected: true,
+    clicks: 0,
+    click() { this.clicks += 1 },
+    matches(selector) { return selector.includes('button') || (disabled && selector.includes(':disabled')) },
+    closest(selector) {
+      if (selector.includes('.app-shell-navigation, #app-shell-workspace')) return scope ? {} : null
+      return hidden ? {} : null
+    },
+    getBoundingClientRect: () => ({ width: 80, height: 56, top: 10, bottom: 66, left: 10, right: 90 }),
+  })
+  try {
+    const target = makeTarget()
+    let activated = 0
+    const dispatcher = new control.AssistiveActionDispatcher(new control.AssistiveActionRegistry([action]), { role: 'student', page: 'student.workspace' }, () => () => { activated += 1 })
+    assert.equal(dispatcher.dispatch({ actionId: action.id, source: 'head', eventId: 'head-eligible', payload: { target } }).status, 'executed')
+    assert.equal(activated, 1)
+    for (const [eventId, candidate] of [
+      ['head-outside', makeTarget({ scope: false })],
+      ['head-hidden', makeTarget({ hidden: true })],
+      ['head-disabled', makeTarget({ disabled: true })],
+    ]) assert.equal(dispatcher.dispatch({ actionId: action.id, source: 'head', eventId, payload: { target: candidate } }).status, 'rejected')
+    assert.equal(dispatcher.dispatch({ actionId: action.id, source: 'pointer', eventId: 'pointer-denied', payload: { target } }).status, 'rejected')
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})

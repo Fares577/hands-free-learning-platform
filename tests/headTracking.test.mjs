@@ -154,6 +154,23 @@ test('page-wide element navigation steps through dynamic targets and activates o
   assert.equal(navigator.observeDirection('down', 1040), null)
 })
 
+test('upward movement cannot confirm and another action needs neutral reset', () => {
+  const navigator = new tracking.HeadElementNavigator()
+  navigator.setTargets(['first', 'second'], 0)
+  navigator.setDwellDuration(1000)
+  navigator.setFaceStable(true)
+  navigator.calibrate(neutral)
+  navigator.observeDirection('neutral', 10)
+  navigator.observeDirection('right', 20)
+  navigator.observeDirection('neutral', 30)
+  navigator.updateDwell(1030)
+  assert.equal(navigator.observeDirection('up', 1040), null)
+  assert.equal(navigator.observeDirection('down', 1050), null, 'up must be followed by neutral before another gesture')
+  navigator.observeDirection('neutral', 1060)
+  assert.equal(navigator.observeDirection('down', 1061), 'second')
+  assert.equal(navigator.observeDirection('down', 1062), null)
+})
+
 test('page-wide navigation pauses on face loss and rearms only after stable neutral', () => {
   const navigator = new tracking.HeadElementNavigator()
   navigator.setTargets(['first', 'second'], 0)
@@ -166,6 +183,7 @@ test('page-wide navigation pauses on face loss and rearms only after stable neut
   navigator.setFaceStable(false)
   assert.equal(navigator.updateDwell(3000).progress, 0)
   navigator.setFaceStable(true)
+  assert.equal(navigator.observeDirection('down', 3050), null, 'face loss clears pending confirmation until neutral returns')
   navigator.observeDirection('right', 3100)
   assert.equal(navigator.focusedTargetId, 'second')
   navigator.observeDirection('neutral', 3200)

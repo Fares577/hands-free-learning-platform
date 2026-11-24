@@ -13,6 +13,27 @@ type RoleActionSpec = {
 function defineWorkspaceActions(role: Extract<AssistiveRole, 'student' | 'teacher' | 'administrator'>, specs: readonly RoleActionSpec[]) {
   const definitions: AssistiveActionDefinition[] = [
     {
+      id: `${role}.activate-visible-target`, label: 'تفعيل العنصر المركّز',
+      description: 'تفعيل عنصر ظاهر ومتاح بعد اكتمال الثبات وتأكيد حركة الرأس للأسفل.',
+      roles: [role], pages: [`${role}.workspace`], sources: ['head'], requiresConfirmation: false,
+      isAvailable: (_context, payload) => {
+        const target = payload?.target as (HTMLElement & { isConnected?: boolean }) | undefined
+        if (!target || target.isConnected !== true || typeof target.click !== 'function'
+          || typeof target.matches !== 'function' || typeof target.closest !== 'function') return false
+        if (!target.matches('button, a[href], input:not([type="range"]), select, textarea, [role="button"], [role="radio"]')
+          || target.matches(':disabled, [aria-disabled="true"]')
+          || !target.closest('.app-shell-navigation, #app-shell-workspace')
+          || target.closest('[hidden], [aria-hidden="true"], [inert], [aria-disabled="true"]')) return false
+        const style = window.getComputedStyle(target)
+        const rect = target.getBoundingClientRect()
+        const topElement = typeof document !== 'undefined' ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null
+        return (!topElement || topElement === target || target.contains(topElement))
+          && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'
+          && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight
+          && rect.right > 0 && rect.left < window.innerWidth
+      },
+    },
+    {
       id: `${role}.focus-workspace-section`, label: 'الانتقال إلى قسم مساحة العمل',
       description: 'نقل التركيز إلى قسم موجود ومتاح في مساحة الدور الحالية.',
       roles: [role], pages: [`${role}.workspace`], sources: workspaceInputs, requiresConfirmation: false,

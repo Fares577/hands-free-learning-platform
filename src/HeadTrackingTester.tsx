@@ -20,14 +20,18 @@ const FACE_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/face_lan
 const FACE_STABILITY_FRAMES = 5
 const INFERENCE_INTERVAL_MS = 100
 
-function visibleTargets() {
-  const selector = 'button:not(:disabled), a[href], input:not(:disabled):not([type="range"]), select:not(:disabled), textarea:not(:disabled), [role="button"]:not([aria-disabled="true"]), [role="radio"]'
-  return [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => {
-    if (!element.dataset.assistivePage && !element.dataset.headTarget) return false
-    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) return false
+function visibleTargets(targetScopeSelector?: string) {
+  const selector = 'button:not(:disabled), a[href], input:not(:disabled):not([type="range"]), select:not(:disabled), textarea:not(:disabled), [role="button"], [role="radio"]'
+  const roots = targetScopeSelector ? [...document.querySelectorAll<HTMLElement>(targetScopeSelector)] : [document.body]
+  return roots.flatMap((root) => [...root.querySelectorAll<HTMLElement>(selector)]).filter((element) => {
+    if (!targetScopeSelector && !element.dataset.assistivePage && !element.dataset.headTarget) return false
+    if (element.matches(':disabled, [aria-disabled="true"]') || element.closest('[hidden], [aria-hidden="true"], [inert], [aria-disabled="true"]')) return false
     const style = window.getComputedStyle(element)
     const rect = element.getBoundingClientRect()
-    return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth
+    if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0' || rect.width <= 0 || rect.height <= 0
+      || rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth) return false
+    const topElement = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    return !topElement || topElement === element || element.contains(topElement)
   })
 }
 
@@ -56,7 +60,7 @@ const cameraLabels: Record<CameraStatus, string> = {
   error: 'تعذّر تشغيل تتبع الوجه',
 }
 
-export default function HeadTrackingTester({ onClose, emergencyStopVersion, cancelRequest, routeKey, onStatusChange, onActivateTarget, onInputActiveChange }: {
+export default function HeadTrackingTester({ onClose, emergencyStopVersion, cancelRequest, routeKey, onStatusChange, onActivateTarget, onInputActiveChange, targetScopeSelector, stopHandleRef, workspaceMode = false }: {
   onClose: () => void
   emergencyStopVersion: number
   cancelRequest: number
@@ -64,6 +68,9 @@ export default function HeadTrackingTester({ onClose, emergencyStopVersion, canc
   onStatusChange?: (status: { cameraStatus: CameraStatus; faceStatus: string; calibrated: boolean; direction: HeadDirection; focusedItem: string; selectionPending: boolean }) => void
   onActivateTarget?: (target: HTMLElement, eventId: string) => AssistiveActionResult
   onInputActiveChange?: (active: boolean) => void
+  targetScopeSelector?: string
+  stopHandleRef?: { current: (() => void) | null }
+  workspaceMode?: boolean
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const targetElementsRef = useRef<HTMLElement[]>([])
@@ -147,6 +154,12 @@ export default function HeadTrackingTester({ onClose, emergencyStopVersion, canc
   }, [announce])
 
   useEffect(() => stopHeadTrackingWhenHidden(document, () => stopCamera('أُوقفت الكاميرا عند إخفاء التبويب. اضغط زر بدء الكاميرا عند العودة.')), [stopCamera])
+
+  useEffect(() => {
+    if (!stopHandleRef) return
+    stopHandleRef.current = stopCamera
+    return () => { if (stopHandleRef.current === stopCamera) stopHandleRef.current = null }
+  }, [stopCamera, stopHandleRef])
 
   useEffect(() => {
     if (routeKeyRef.current === routeKey) return
@@ -325,7 +338,7 @@ export default function HeadTrackingTester({ onClose, emergencyStopVersion, canc
                 }
               }
               if (nowStable && navigatorRef.current.isCalibrated && navigatorRef.current.neutral) {
-                const elements = visibleTargets()
+                const elements = visibleTargets(targetScopeSelector)
                 const ids = elements.map((element, index) => targetId(element, index))
                 targetElementsRef.current = elements
                 navigatorRef.current.setTargets(ids, now)
@@ -359,7 +372,8 @@ export default function HeadTrackingTester({ onClose, emergencyStopVersion, canc
                   const label = selectedElement ? targetLabel(selectedElement) : 'العنصر المحدد'
                   if (selectedElement?.isConnected && !selectedElement.matches(':disabled, [aria-disabled="true"]')) {
                     selectedElement.classList.remove('head-target-focus')
-                    const result = onActivateTargetRef.current?.(selectedElement, `head:${selectedTargetId}:${Date.now()}`)
+                    const stillEligible = visibleTargets(targetScopeSelector).includes(selectedElement)
+                    const result = stillEligible ? onActivateTargetRef.current?.(selectedElement, `head:${selectedTargetId}:${Date.now()}`) : undefined
                     if (result?.status === 'executed') setFeedback(`تم تفعيل «${label}» مرة واحدة.`)
                     else setFeedback(result?.message ?? 'هذا العنصر غير مربوط بإجراء مسموح للتتبع.')
                   }
@@ -410,7 +424,7 @@ export default function HeadTrackingTester({ onClose, emergencyStopVersion, canc
   const resetFocus = () => {
     navigatorRef.current.resetFocus()
     smootherRef.current.reset()
-    const elements = visibleTargets()
+    const elements = visibleTargets(targetScopeSelector)
     targetElementsRef.current = elements
     const first = elements[0]
     if (first) {
@@ -435,14 +449,14 @@ export default function HeadTrackingTester({ onClose, emergencyStopVersion, canc
   }
 
   return (
-    <section className="head-tracking-page" aria-labelledby="head-tracking-title" dir="rtl">
+    <section className={`head-tracking-page${workspaceMode ? ' head-tracking-workspace-mode' : ''}`} aria-labelledby="head-tracking-title" dir="rtl">
       <header className="head-tracking-heading">
         <div>
-          <p className="section-kicker">نموذج أولي مستقل</p>
-          <h1 id="head-tracking-title">اختبار تتبّع الرأس</h1>
+          <p className="section-kicker">{workspaceMode ? 'إدخال مساعد اختياري' : 'نموذج أولي مستقل'}</p>
+          <h1 id="head-tracking-title">{workspaceMode ? 'التنقل بتتبّع الرأس' : 'اختبار تتبّع الرأس'}</h1>
           <p>تحريك التركيز بالتفاتة صغيرة، ثم الاختيار بعد الثبات. لن تتحرك المؤشرة على الشاشة.</p>
         </div>
-        <button className="head-tracking-close" data-head-target="head-close" type="button" onClick={() => { stopCamera(); onClose() }}>إغلاق الاختبار</button>
+        <button className="head-tracking-close" data-head-target="head-close" type="button" onClick={() => { stopCamera(); onClose() }}>{workspaceMode ? 'إيقاف وإخفاء' : 'إغلاق الاختبار'}</button>
       </header>
 
       <div className="head-tracking-grid">
@@ -457,6 +471,7 @@ export default function HeadTrackingTester({ onClose, emergencyStopVersion, canc
             <p><span>الكاميرا</span><strong>{cameraLabels[cameraStatus]}</strong></p>
             <p><span>اكتشاف الوجه</span><strong>{faceStatus === 'detected' ? (faceStable ? 'تم اكتشاف وجه ثابت' : 'تم اكتشاف الوجه — جارٍ التثبيت') : faceStatus === 'not-detected' ? 'لم يتم اكتشاف وجه' : 'بانتظار تشغيل الكاميرا'}</strong></p>
           </div>
+          {workspaceMode && <p className="head-session-state" role="status">{cameraStatus === 'requesting' ? 'جارٍ طلب الإذن وتحضير التتبّع.' : cameraStatus !== 'active' ? 'تتبّع الرأس متوقف.' : !faceStable ? 'التنقل متوقف مؤقتًا حتى يثبت الوجه مجددًا.' : calibrated ? 'تتبّع الرأس نشط. عُد إلى الوضع المحايد بين الحركات.' : 'الكاميرا نشطة؛ عاير الوضع المحايد لبدء التنقل.'}</p>}
           {error && <p className="head-error" role="alert">{error}</p>}
           <div className="head-camera-actions">
             <button type="button" className="head-start-button" onClick={startCamera} disabled={cameraStatus === 'requesting' || cameraStatus === 'active'}>بدء الكاميرا</button>
