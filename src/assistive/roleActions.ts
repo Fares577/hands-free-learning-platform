@@ -73,6 +73,7 @@ export const TEACHER_ASSISTIVE_ACTIONS = defineWorkspaceActions('teacher', [
 ])
 
 export const ADMIN_ASSISTIVE_ACTIONS = defineWorkspaceActions('administrator', [
+  { id: 'administrator.open-user-management', commandIntent: 'admin-user-management', label: 'فتح إدارة الحسابات', description: 'الانتقال إلى قائمة الحسابات وصلاحيات المنصة.' },
   { id: 'administrator.open-teacher-applications', commandIntent: 'admin-teacher-applications', label: 'فتح طلبات المعلمين', description: 'الانتقال إلى قائمة طلبات المعلمين للمراجعة.' },
   { id: 'administrator.open-course-reviews', commandIntent: 'admin-course-reviews', label: 'فتح مراجعة المقررات', description: 'الانتقال إلى قائمة إصدارات المقررات المقدمة للمراجعة.' },
   { id: 'administrator.back-section', commandIntent: 'back', label: 'العودة إلى القسم السابق', description: 'العودة خطوة واحدة في تنقل لوحة الإدارة إذا توفر سجل صالح.' },

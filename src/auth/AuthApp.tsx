@@ -122,6 +122,7 @@ const workspaceNavigation: Record<WorkspaceRole, readonly WorkspaceNavItem[]> = 
     { id: 'classes', label: 'الفصول', actionId: 'teacher.open-classes' },
   ],
   administrator: [
+    { id: 'user-management', label: 'إدارة الحسابات', actionId: 'administrator.open-user-management', sectionId: 'admin-user-management' },
     { id: 'teacher-applications', label: 'طلبات المعلمين', actionId: 'administrator.open-teacher-applications' },
     { id: 'course-reviews', label: 'مراجعة المقررات', actionId: 'administrator.open-course-reviews' },
   ],
@@ -213,9 +214,14 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
     'teacher.open-assessments': 'assessments',
     'teacher.open-classes': 'classes',
   }
+  const adminActionDestinations: Record<string, string> = {
+    'administrator.open-user-management': 'user-management',
+    'administrator.open-teacher-applications': 'teacher-applications',
+    'administrator.open-course-reviews': 'course-reviews',
+  }
   const activeNavigationItem = role === 'student'
     ? backDestination ?? studentActionDestinations[assistive.state.lastAction] ?? activeItem
-    : role === 'teacher' ? teacherActionDestinations[assistive.state.lastAction] ?? activeItem : activeItem
+    : role === 'teacher' ? teacherActionDestinations[assistive.state.lastAction] ?? activeItem : adminActionDestinations[assistive.state.lastAction] ?? activeItem
 
   function stopAssistiveInputs() {
     voiceInput.setActive(false)

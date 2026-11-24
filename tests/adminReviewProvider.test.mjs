@@ -17,20 +17,22 @@ await writeFile(authStubPath, 'export function getSupabaseAuthClient() { throw n
 const provider = await import(pathToFileURL(modulePath).href)
 after(async () => Promise.all([rm(modulePath, { force: true }), rm(authStubPath, { force: true })]))
 
-function fakeClient({ aal = 'aal2', role = 'administrator', errors = {} } = {}) {
+function fakeClient({ aal = 'aal2', role = 'administrator', errors = {}, profiles = [], userRoleRows } = {}) {
   const calls = []
   const client = {
     auth: { getUser: async () => ({ data: { user: { id: 'admin-current' } }, error: null }), mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: aal }, error: null }) } },
     from(table) {
       const filters = []; const query = {
-        select() { return query }, eq(column, value) { filters.push(['eq', column, value]); return query }, is(column, value) { filters.push(['is', column, value]); return query },
+        select(_columns, options) { query.countRequested = options?.count === 'exact'; return query }, eq(column, value) { filters.push(['eq', column, value]); return query }, is(column, value) { filters.push(['is', column, value]); return query },
         in(column, values) { filters.push(['in', column, values]); return query }, order() { return query },
+        range(start, end) { query.rangeValue = [start, end]; return query },
         then(resolve, reject) {
           calls.push({ kind: 'select', table, filters })
           if (errors[table]) return Promise.resolve({ data: null, error: errors[table] }).then(resolve, reject)
-          const data = table === 'user_roles' && role === 'administrator' ? [{ role, user_id: 'admin-current' }] : []
+          const data = table === 'profiles' ? profiles : table === 'user_roles' ? userRoleRows ? [{ role: 'administrator', user_id: 'admin-current', granted_at: '2026-01-01', revoked_at: null }, ...userRoleRows] : (role === 'administrator' ? [{ role, user_id: 'admin-current', granted_at: '2026-01-01', revoked_at: null }] : []) : []
           const filtered = data.filter((row) => filters.every(([kind, column, value]) => kind === 'eq' ? row[column] === value : kind === 'is' ? (row[column] ?? null) === value : kind === 'in' ? value.includes(row[column]) : true))
-          return Promise.resolve({ data: filtered, error: null }).then(resolve, reject)
+          const paged = query.rangeValue ? filtered.slice(query.rangeValue[0], query.rangeValue[1] + 1) : filtered
+          return Promise.resolve({ data: paged, count: table === 'profiles' && query.countRequested ? filtered.length : null, error: null }).then(resolve, reject)
         },
       }
       return query
@@ -87,4 +89,29 @@ test('teacher application rejection requires a note and duplicate decisions map 
   await assert.rejects(provider.decideTeacherApplication('application-1', false, '', client), (error) => error.kind === 'invalid')
   const duplicate = fakeClient({ errors: { review_teacher_application: { code: '22023' } } })
   await assert.rejects(provider.decideTeacherApplication('application-1', true, '', duplicate.client), (error) => error.kind === 'invalid')
+})
+
+test('loads paged profiles with only active roles after the administrator check', async () => {
+  const { client, calls } = fakeClient({
+    profiles: [{ id: 'user-1', display_name: 'ليلى', created_at: '2026-02-01' }, { id: 'user-2', display_name: 'علي', created_at: '2026-01-01' }],
+    userRoleRows: [
+      { user_id: 'user-1', role: 'teacher', granted_at: '2026-02-02', revoked_at: null },
+      { user_id: 'user-2', role: 'student', granted_at: '2026-01-02', revoked_at: '2026-01-03' },
+    ],
+  })
+  const result = await provider.loadAdminUsers(0, 25, client)
+  assert.equal(result.total, 2)
+  assert.equal(result.currentUserId, 'admin-current')
+  assert.deepEqual(result.users.map(({ id, activeRole }) => [id, activeRole]), [['user-1', 'teacher'], ['user-2', null]])
+  assert.equal(calls.find((call) => call.table === 'profiles').filters.length, 0)
+  assert.deepEqual(calls.filter((call) => call.table === 'user_roles').at(-1).filters, [['in', 'user_id', ['user-1', 'user-2']], ['is', 'revoked_at', null]])
+})
+
+test('routes account role changes through the existing audited RPC and requires a reason', async () => {
+  const { client, calls } = fakeClient()
+  await provider.changeAdminUserRole('user-1', 'student', true, 'تفعيل حساب الطالب', client)
+  assert.deepEqual(calls.find((call) => call.kind === 'rpc'), { kind: 'rpc', name: 'change_user_role', args: { p_user_id: 'user-1', p_role: 'student', p_grant: true, p_note: 'تفعيل حساب الطالب' } })
+  await assert.rejects(provider.changeAdminUserRole('user-1', 'student', false, ' ', client), (error) => error.kind === 'invalid')
+  const lastAdmin = fakeClient({ errors: { change_user_role: { code: '23514' } } })
+  await assert.rejects(provider.changeAdminUserRole('admin-current', 'administrator', false, 'handover', lastAdmin.client), (error) => error.kind === 'invalid')
 })

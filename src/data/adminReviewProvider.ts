@@ -9,6 +9,9 @@ export type ReviewDetails = {
   assignments: Array<{ classId: string; className: string; assignedAt: string }>
 }
 export type TeacherApplication = { id: string; applicantId: string; displayName: string; subjectArea: string; qualifications: string; status: string; createdAt: string }
+export type AdminUserRole = 'student' | 'teacher' | 'administrator'
+export type AdminUser = { id: string; displayName: string; createdAt: string; activeRole: AdminUserRole | null; grantedAt: string | null }
+export type AdminUserPage = { users: AdminUser[]; total: number; currentUserId: string }
 
 export class AdminReviewError extends Error {
   readonly kind: 'access-denied' | 'aal2-required' | 'unavailable' | 'invalid'
@@ -146,5 +149,36 @@ export async function publishApprovedCourse(item: ReviewQueueItem, client: Supab
   await assertAdministratorAal2(client)
   if (item.scope !== 'public' || item.versionStatus !== 'approved' || item.reviewStatus !== 'approved') throw new AdminReviewError('invalid')
   const result = await client.rpc('publish_course_version', { p_version_id: item.versionId })
+  checked(result.data, result.error)
+}
+
+/** Lists the profile fields and active role visible to an AAL2 administrator under existing RLS grants. */
+export async function loadAdminUsers(offset = 0, pageSize = 25, client: SupabaseClient = getSupabaseAuthClient()): Promise<AdminUserPage> {
+  if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new AdminReviewError('invalid')
+  await assertAdministratorAal2(client)
+  const auth = await client.auth.getUser()
+  if (auth.error || !auth.data.user) throw new AdminReviewError('access-denied')
+  const result = await client.from('profiles').select('id,display_name,created_at', { count: 'exact' })
+    .order('created_at', { ascending: false }).range(offset, offset + pageSize - 1)
+  const profiles = checked<Array<{ id: string; display_name: string; created_at: string }>>(result.data ?? [], result.error)
+  if (!profiles.length) return { users: [], total: result.count ?? 0, currentUserId: auth.data.user.id }
+  const roleResult = await client.from('user_roles').select('user_id,role,granted_at').in('user_id', profiles.map((profile) => profile.id)).is('revoked_at', null)
+  const roles = checked<Array<{ user_id: string; role: AdminUserRole; granted_at: string }>>(roleResult.data ?? [], roleResult.error)
+  return {
+    users: profiles.map((profile) => {
+      const role = roles.find((entry) => entry.user_id === profile.id)
+      return { id: profile.id, displayName: profile.display_name, createdAt: profile.created_at, activeRole: role?.role ?? null, grantedAt: role?.granted_at ?? null }
+    }),
+    total: result.count ?? profiles.length,
+    currentUserId: auth.data.user.id,
+  }
+}
+
+/** Role changes go through the existing audited RPC and retain its approval and last-admin guards. */
+export async function changeAdminUserRole(userId: string, role: AdminUserRole, grant: boolean, note: string, client: SupabaseClient = getSupabaseAuthClient()): Promise<void> {
+  const normalizedNote = note.trim()
+  if (!userId.trim() || !['student', 'teacher', 'administrator'].includes(role) || !normalizedNote || normalizedNote.length > 1000) throw new AdminReviewError('invalid')
+  await assertAdministratorAal2(client)
+  const result = await client.rpc('change_user_role', { p_user_id: userId, p_role: role, p_grant: grant, p_note: normalizedNote })
   checked(result.data, result.error)
 }

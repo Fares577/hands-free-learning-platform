@@ -1,6 +1,6 @@
 export type CommandAction = 'navigate' | 'stop-listening' | 'help' | 'available-commands' | 'back' | 'cancel' | 'education'
 export type CommandIntent = 'home' | 'courses' | 'schedule' | 'progress' | 'control-center' | 'stop-listening' | 'help' | 'available-commands' | 'back' | 'cancel'
-  | 'open-invitations' | 'scroll-top' | 'scroll-bottom' | 'teacher-courses' | 'teacher-content' | 'teacher-assessments' | 'teacher-classes' | 'admin-teacher-applications' | 'admin-course-reviews' | 'open-course-by-name' | 'open-lesson-by-name'
+  | 'open-invitations' | 'scroll-top' | 'scroll-bottom' | 'teacher-courses' | 'teacher-content' | 'teacher-assessments' | 'teacher-classes' | 'admin-user-management' | 'admin-teacher-applications' | 'admin-course-reviews' | 'open-course-by-name' | 'open-lesson-by-name'
   | 'open-first-course' | 'open-second-course' | 'open-third-course' | 'back-to-courses' | 'open-first-lesson' | 'next-lesson' | 'previous-lesson'
   | 'request-finish-lesson' | 'confirm-finish-lesson' | 'open-exams' | 'next-question' | 'previous-question' | 'answer-first' | 'answer-second' | 'answer-third' | 'request-submit-exam' | 'confirm-submit-exam'
 
@@ -29,6 +29,7 @@ export const COMMAND_REGISTRY: ReadonlyArray<{
   { intent: 'teacher-content', label: 'محتوى المقرر', action: 'navigate', phrases: ['افتح محتوى المقرر', 'افتح محتوى الكورس'] },
   { intent: 'teacher-assessments', label: 'تقييمات المعلم', action: 'navigate', phrases: ['افتح تقييمات المعلم', 'افتح تقييمات المقرر', 'افتح اختبارات المقرر'] },
   { intent: 'teacher-classes', label: 'فصول المعلم', action: 'navigate', phrases: ['افتح الفصول', 'افتح فصولي'] },
+  { intent: 'admin-user-management', label: 'إدارة الحسابات', action: 'navigate', phrases: ['افتح إدارة الحسابات', 'افتح حسابات المستخدمين'] },
   { intent: 'admin-teacher-applications', label: 'طلبات المعلمين', action: 'navigate', phrases: ['افتح طلبات المعلمين', 'راجع طلبات المعلمين'] },
   { intent: 'admin-course-reviews', label: 'مراجعة المقررات', action: 'navigate', phrases: ['افتح مراجعة المقررات', 'افتح مراجعات الكورسات', 'راجع المقررات'] },
   { intent: 'open-course-by-name', label: 'فتح مقرر بالاسم', action: 'education', prefix: true, phrases: ['افتح مقرر', 'افتح المقرر'] },

@@ -95,7 +95,7 @@ test('recognizes role workspace and named course or lesson command prefixes', ()
   for (const [phrase, intent] of [
     ['افتح الدعوات', 'open-invitations'], ['افتح اختباراتي', 'open-exams'], ['افتح مقرر تاريخ مصر', 'open-course-by-name'],
     ['افتح المقرر تاريخ مصر', 'open-course-by-name'], ['افتح درس المعادلات', 'open-lesson-by-name'], ['افتح الدرس المعادلات', 'open-lesson-by-name'],
-    ['افتح الفصول', 'teacher-classes'], ['افتح طلبات المعلمين', 'admin-teacher-applications'], ['انتقل إلى أسفل الصفحة', 'scroll-bottom'],
+    ['افتح الفصول', 'teacher-classes'], ['افتح إدارة الحسابات', 'admin-user-management'], ['افتح طلبات المعلمين', 'admin-teacher-applications'], ['انتقل إلى أسفل الصفحة', 'scroll-bottom'],
   ]) {
     const result = interpretCommand(phrase)
     assert.equal(result.status, 'recognized', phrase)
