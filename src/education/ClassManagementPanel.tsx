@@ -24,10 +24,12 @@ export default function ClassManagementPanel() {
   const [courseOptionsStatus, setCourseOptionsStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [selectedVersionId, setSelectedVersionId] = useState('')
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [detailsStatus, setDetailsStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [joinCode, setJoinCode] = useState('')
+  const [pendingAction, setPendingAction] = useState<{ kind: 'remove-student' | 'unassign-course'; id: string; label: string } | null>(null)
   const selected = classes.find((item) => item.id === selectedId) ?? null
   const refresh = useCallback(async () => {
     setStatus('loading'); setError('')
@@ -46,12 +48,23 @@ export default function ClassManagementPanel() {
     return () => { active = false }
   }, [])
   async function loadDetails(id: string) {
-    const [nextMembers, nextInvitations, nextAssignments] = await Promise.all([
-      loadClassMembers(id), loadClassInvitations(id), loadClassCourseAssignments(id),
-    ])
-    setMembers(nextMembers); setInvitations(nextInvitations); setAssignments(nextAssignments)
+    setDetailsStatus('loading')
+    try {
+      const [nextMembers, nextInvitations, nextAssignments] = await Promise.all([
+        loadClassMembers(id), loadClassInvitations(id), loadClassCourseAssignments(id),
+      ])
+      setMembers(nextMembers); setInvitations(nextInvitations); setAssignments(nextAssignments); setDetailsStatus('ready')
+    } catch (reason) { setDetailsStatus('error'); throw reason }
   }
   useEffect(() => { void Promise.resolve().then(refresh) }, [refresh])
+  useEffect(() => {
+    if (!pendingAction) return
+    const frame = window.requestAnimationFrame(() => {
+      const heading = document.getElementById('teacher-class-confirmation-title')
+      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }) }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [pendingAction])
   async function run(action: () => Promise<void>, message: string): Promise<boolean> {
     setBusy(true); setError(''); setNotice('')
     try {
@@ -96,11 +109,18 @@ export default function ClassManagementPanel() {
     if (succeeded) setJoinCode(code)
   }
   async function chooseClass(id: string) {
-    setSelectedId(id); setMembers([]); setInvitations([]); setAssignments([]); setJoinCode(''); setError('')
+    setSelectedId(id); setMembers([]); setInvitations([]); setAssignments([]); setJoinCode(''); setError(''); setPendingAction(null); setDetailsStatus('idle')
     if (!id) return
     try { await loadDetails(id) } catch (reason) { setError(explain(reason)) }
   }
-  return <section id="teacher-classes" className="management-panel teacher-section teacher-classes" aria-labelledby="class-management-title" aria-busy={status === 'loading' || busy}>
+  async function confirmPendingAction() {
+    if (!pendingAction) return
+    const action = pendingAction
+    setPendingAction(null)
+    if (action.kind === 'remove-student') await run(() => removeClassMembership(action.id), 'أزيلت عضوية الطالب.')
+    else await run(() => unassignCourseFromClass(action.id), 'أُلغي إسناد المقرر إلى الصف.')
+  }
+  return <section id="teacher-classes" className="management-panel teacher-section teacher-classes" aria-labelledby="class-management-title" aria-busy={status === 'loading' || detailsStatus === 'loading' || busy}>
     <div className="teacher-section-heading"><div><p className="teacher-section-kicker">إدارة الفصول</p><h2 id="class-management-title" tabIndex={-1}>الفصول والعضويات</h2></div><p>أنشئ فصلًا، ثم اختره لإدارة أعضائه ودعواته ورمز الانضمام.</p></div>
     <p>تُحمّل الصفوف التي يسمح بها RLS، وكل تعديل أو دعوة يتحقق منه الخادم باستخدام هوية الجلسة وملكية الصف.</p>
     <form className="education-form" onSubmit={(event) => void create(event)}>
@@ -116,6 +136,17 @@ export default function ClassManagementPanel() {
       <select id="managed-class-select" value={selectedId} onChange={(event) => void chooseClass(event.target.value)}><option value="">اختر صفًا</option>{classes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
     </label>}
     {selected && <>
+      <section className="teacher-class-overview" aria-labelledby="teacher-class-overview-title">
+        <h3 id="teacher-class-overview-title">ملخص الصف</h3><p><strong>{selected.name}</strong></p><p>{selected.description || 'لا يوجد وصف لهذا الصف.'}</p>
+        <dl><div><dt>الطلاب والطلبات</dt><dd>{members.length}</dd></div><div><dt>دعوات معلّقة</dt><dd>{invitations.length}</dd></div><div><dt>المقررات المسندة</dt><dd>{assignments.length}</dd></div></dl>
+      </section>
+      {detailsStatus === 'loading' && <p role="status" aria-live="polite">جارٍ تحميل الطلاب والدعوات ومقررات الصف…</p>}
+      {detailsStatus === 'error' && <div role="alert"><p>{error || 'تعذر تحميل تفاصيل الصف.'}</p><button className="destination-action" type="button" onClick={() => { setError(''); void loadDetails(selected.id).catch((reason: unknown) => setError(explain(reason))) }}>إعادة تحميل تفاصيل الصف</button></div>}
+      {pendingAction && <div className="teacher-inline-confirmation" role="alert" aria-labelledby="teacher-class-confirmation-title">
+        <h3 id="teacher-class-confirmation-title">تأكيد الإجراء</h3><p>{pendingAction.kind === 'remove-student' ? `هل تريد إزالة ${pendingAction.label} من هذا الصف؟` : `هل تريد إلغاء إسناد ${pendingAction.label}؟`}</p>
+        <button className="destination-action" type="button" disabled={busy} onClick={() => void confirmPendingAction()}>{pendingAction.kind === 'remove-student' ? 'تأكيد إزالة العضوية' : 'تأكيد إلغاء الإسناد'}</button>
+        <button className="destination-action secondary" type="button" disabled={busy} onClick={() => setPendingAction(null)}>إلغاء</button>
+      </div>}
       <form className="education-form" onSubmit={(event) => void saveEdit(event)}>
         <h3>بيانات الصف</h3><label htmlFor="edit-class-name">الاسم</label><input id="edit-class-name" name="name" key={`${selected.id}-${selected.name}`} defaultValue={selected.name} required maxLength={160} />
         <label htmlFor="edit-class-description">الوصف</label><textarea id="edit-class-description" name="description" key={`${selected.id}-${selected.description}`} defaultValue={selected.description} maxLength={4000} rows={3} />
@@ -126,11 +157,12 @@ export default function ClassManagementPanel() {
         {members.map((member) => <article className="exam-card" key={member.enrollmentId}>
           <h4>{member.displayName} · {member.status === 'pending' ? 'طلب معلّق' : 'عضو'}</h4>
           {member.displayName === 'طالب' && <small>معرّف الطالب: {member.studentId}</small>}
-          {member.status === 'pending' ? <div className="student-assessment-controls"><button type="button" className="destination-action" disabled={busy} onClick={() => void run(() => decideClassMembership(member.enrollmentId, true), 'قُبل طلب الانضمام.')}>قبول الطلب</button><button type="button" className="destination-action secondary" disabled={busy} onClick={() => void run(() => decideClassMembership(member.enrollmentId, false), 'رُفض طلب الانضمام.')}>رفض الطلب</button></div> : <button type="button" className="destination-action secondary" disabled={busy} onClick={() => window.confirm(`إزالة ${member.displayName} من الصف؟`) && void run(() => removeClassMembership(member.enrollmentId), 'أزيلت عضوية الطالب.')}>إزالة العضوية</button>}
+          {member.status === 'pending' ? <div className="student-assessment-controls"><button type="button" className="destination-action" disabled={busy} onClick={() => void run(() => decideClassMembership(member.enrollmentId, true), 'قُبل طلب الانضمام.')}>قبول الطلب</button><button type="button" className="destination-action secondary" disabled={busy} onClick={() => void run(() => decideClassMembership(member.enrollmentId, false), 'رُفض طلب الانضمام.')}>رفض الطلب</button></div> : <button type="button" className="destination-action secondary" disabled={busy} onClick={() => setPendingAction({ kind: 'remove-student', id: member.enrollmentId, label: member.displayName })}>إزالة العضوية</button>}
         </article>)}
       </section>
       <section aria-labelledby="class-invite-title"><h3 id="class-invite-title">الدعوات</h3>
         <form className="education-form" onSubmit={(event) => void submitInvite(event)}><label htmlFor="invite-student-id">معرّف حساب الطالب</label><input id="invite-student-id" name="studentId" required aria-describedby="invite-student-help" /><small id="invite-student-help">أدخل معرّفًا حصلت عليه من الطالب بموافقته. لا توجد في النظام الحالي قائمة بحث عن جميع الحسابات.</small><button className="destination-action" type="submit" disabled={busy}>إرسال دعوة</button></form>
+        {invitations.length === 0 && detailsStatus === 'ready' && <p role="status">لا توجد دعوات معلّقة لهذا الصف.</p>}
         {invitations.map((invite) => <p key={invite.id}>دعوة معلّقة للطالب {invite.studentId} · تنتهي {new Date(invite.expiresAt).toLocaleDateString('ar-EG')}</p>)}
       </section>
       <section aria-labelledby="class-courses-title">
@@ -139,7 +171,7 @@ export default function ClassManagementPanel() {
         {assignments.map((assignment) => <article className="exam-card" key={assignment.assignmentId}>
           <h4>{assignment.title} · الإصدار {assignment.versionNumber}</h4>
           <p dir="ltr">{assignment.slug}</p>
-          <button type="button" className="destination-action secondary" disabled={busy} onClick={() => window.confirm(`إلغاء إسناد مقرر ${assignment.title}؟`) && void run(() => unassignCourseFromClass(assignment.assignmentId), 'أُلغي إسناد المقرر إلى الصف.')}>إلغاء الإسناد</button>
+          <button type="button" className="destination-action secondary" disabled={busy} onClick={() => setPendingAction({ kind: 'unassign-course', id: assignment.assignmentId, label: assignment.title })}>إلغاء الإسناد</button>
         </article>)}
         <form className="education-form" onSubmit={(event) => void submitCourseAssignment(event)}>
           <label htmlFor="assign-course-version">إسناد إصدار مقرر منشور</label>

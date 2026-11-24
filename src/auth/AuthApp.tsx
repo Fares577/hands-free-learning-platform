@@ -207,9 +207,15 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
   const backDestination = assistive.state.lastAction === 'student.back-section'
     ? assistive.state.message.includes('التقييمات') ? 'assessments' : 'courses'
     : undefined
+  const teacherActionDestinations: Record<string, string> = {
+    'teacher.open-courses': 'courses',
+    'teacher.open-content': 'content',
+    'teacher.open-assessments': 'assessments',
+    'teacher.open-classes': 'classes',
+  }
   const activeNavigationItem = role === 'student'
     ? backDestination ?? studentActionDestinations[assistive.state.lastAction] ?? activeItem
-    : activeItem
+    : role === 'teacher' ? teacherActionDestinations[assistive.state.lastAction] ?? activeItem : activeItem
 
   function stopAssistiveInputs() {
     voiceInput.setActive(false)
