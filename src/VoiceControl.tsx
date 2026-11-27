@@ -65,11 +65,12 @@ type VoiceControlProps = {
   onStatusChange?: (status: VoiceStatus, command: string, action: string) => void
   onAssistiveIntent?: (intent: CommandIntent, matchedPhrase: string) => string
   onInputActiveChange?: (active: boolean) => void
+  onEmergencyStop?: () => void
   workspaceMode?: boolean
   availableIntents?: readonly CommandIntent[]
 }
 
-export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigation, onCancel, onEducationCommand, emergencyStopVersion, onStatusChange, onAssistiveIntent, onInputActiveChange, workspaceMode = false, availableIntents }: VoiceControlProps) {
+export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigation, onCancel, onEducationCommand, emergencyStopVersion, onStatusChange, onAssistiveIntent, onInputActiveChange, onEmergencyStop, workspaceMode = false, availableIntents }: VoiceControlProps) {
   const Recognition = typeof window === 'undefined' ? undefined : (window as RecognitionWindow).SpeechRecognition ?? (window as RecognitionWindow).webkitSpeechRecognition
   const [status, setStatus] = useState<VoiceStatus>(Recognition ? 'disabled' : 'unsupported')
   const [enabled, setEnabled] = useState(false)
@@ -336,7 +337,10 @@ export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigat
           <h1 id="voice-title">{workspaceMode ? 'التحكم الصوتي' : 'اختبار التحكم الصوتي'}</h1>
           <p className="voice-intro">{workspaceMode ? 'شغّل الميكروفون يدويًا عند الحاجة. تظل لوحة المفاتيح والمؤشر متاحين.' : 'فعّل التحكم مرة واحدة، وسيحاول البقاء جاهزًا للأوامر طوال هذه الجلسة.'}</p>
         </div>
-        <button type="button" className="voice-back" onClick={() => { disableVoiceControl(); onBack() }}>إغلاق اختبار التحكم الصوتي</button>
+        <div className="voice-heading-actions">
+          {onEmergencyStop && <button type="button" className="voice-emergency-stop" onClick={onEmergencyStop}>إيقاف طارئ للصوت والكاميرا</button>}
+          <button type="button" className="voice-back" onClick={() => { disableVoiceControl(); onBack() }}>{workspaceMode ? 'إخفاء التحكم الصوتي' : 'إغلاق اختبار التحكم الصوتي'}</button>
+        </div>
       </div>
 
       <div className={`voice-status-card ${status === 'listening' ? 'is-listening' : ''} ${status === 'reconnecting' ? 'is-reconnecting' : ''}`}>

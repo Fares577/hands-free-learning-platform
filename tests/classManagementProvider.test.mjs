@@ -58,6 +58,14 @@ test('class creation requires an authenticated teacher and calls only the owner-
   assert.equal(teacher.calls.some((call) => call.kind === 'update' || call.kind === 'insert'), false)
 })
 
+test('class management rejects missing sessions and users without the active teacher role before reads or writes', async () => {
+  for (const clientOptions of [{ userId: null }, { role: 'student' }]) {
+    const denied = fakeClient(clientOptions)
+    await assert.rejects(provider.loadManagedClasses(denied.client), (error) => error.kind === (clientOptions.userId === null ? 'not-authenticated' : 'access-denied'))
+    assert.equal(denied.calls.some((call) => call.kind === 'rpc' || call.kind === 'update' || call.table === 'classes'), false)
+  }
+})
+
 test('editing and membership decisions use the selected class id and existing protected RPCs', async () => {
   const { client, calls } = fakeClient()
   await provider.editManagedClass('class-owned', 'الاسم الجديد', '', client)
@@ -68,6 +76,19 @@ test('editing and membership decisions use the selected class id and existing pr
   assert.deepEqual(calls.find((call) => call.kind === 'rpc'), { kind: 'rpc', name: 'review_class_join_request', args: { p_enrollment_id: 'enrollment-1', p_approve: true } })
   await provider.removeClassMembership('enrollment-1', client)
   assert.deepEqual(calls.filter((call) => call.kind === 'rpc')[1], { kind: 'rpc', name: 'remove_class_student', args: { p_enrollment_id: 'enrollment-1' } })
+  await provider.assignCourseToClass('class-owned', 'course-public', 'version-public', client)
+  await provider.unassignCourseFromClass('assignment-1', client)
+  await provider.inviteStudent('class-owned', 'student-1', client)
+  await provider.setClassJoinCode('class-owned', 'JoinCode123', client)
+  assert.deepEqual(calls.filter((call) => call.kind === 'rpc').slice(2), [
+    { kind: 'rpc', name: 'assign_course_to_class', args: { p_class_id: 'class-owned', p_course_id: 'course-public', p_version_id: 'version-public' } },
+    { kind: 'rpc', name: 'unassign_course_from_class', args: { p_assignment_id: 'assignment-1' } },
+    { kind: 'rpc', name: 'invite_student_to_class', args: { p_class_id: 'class-owned', p_student_id: 'student-1' } },
+    { kind: 'rpc', name: 'set_class_join_code', args: { p_class_id: 'class-owned', p_join_code: 'JoinCode123' } },
+  ])
+  const rpcCount = calls.filter((call) => call.kind === 'rpc').length
+  await assert.rejects(provider.setClassJoinCode('class-owned', 'short', client), (error) => error.kind === 'invalid')
+  assert.equal(calls.filter((call) => call.kind === 'rpc').length, rpcCount)
 })
 
 test('class edits surface server RLS denial instead of treating a forbidden write as success', async () => {

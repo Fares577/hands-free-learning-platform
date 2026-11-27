@@ -1,75 +1,41 @@
-# React + TypeScript + Vite
+# منصة التعلّم دون استخدام اليدين
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+منصة تعليمية عربية باتجاه RTL للطلاب والمعلمين والمسؤولين. واجهة الحسابات المصادق عليها تبدأ من `/`، أما `/demo.html` فهي واجهة تجريبية منفصلة ببيانات محلية ولا تمثل بيانات حساب حقيقي.
 
-Currently, two official plugins are available:
+## المتطلبات والتشغيل المحلي
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Node.js بإصدار يدعم Vite 8، ومدير حزم npm.
+- لتشغيل تدفق الحسابات، يلزم مشروع Supabase محلي أو بيئة اختبار مخصصة. لا توصل تطبيق التطوير بقاعدة بيانات إنتاج.
+- لتجربة الصوت أو تتبع الرأس، استخدم `localhost` أو HTTPS. الكاميرا والميكروفون لا يبدآن إلا بعد ضغط زر التفعيل.
 
-## React Compiler
+1. ثبّت الاعتماديات: `npm ci`.
+2. شغّل Supabase CLI وDocker في مشروع محلي معزول، ثم أنشئ ملف `.env.local` محليًا يحتوي `VITE_SUPABASE_URL` و`VITE_SUPABASE_ANON_KEY` من ذلك المشروع.
+3. شغّل `npm run dev` وافتح العنوان الذي يعرضه Vite.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+لا تضع `service_role` أو `SECRET_KEY` في متغير يبدأ بـ `VITE_` أو في المتصفح أو Git. يقبل عميل التطبيق HTTP لمضيف loopback فقط، ويتطلب HTTPS لعناوين Supabase البعيدة. لا يحتوي المستودع على إجراء معتمد لإنشاء أول مسؤول إنتاج؛ لا تمنح دورًا بتعديل الواجهة أو بيانات العميل.
 
-## Expanding the ESLint configuration
+راجع [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) لإعداد متغيرات البناء، وروابط Auth، ومسارات الاستضافة، وStorage قبل النشر.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+تتطلب مساحة الإدارة جلسة AAL2. بيانات الأدوار والصفوف والمقررات محمية بسياسات RLS وإجراءات قاعدة البيانات الحالية؛ اختيار دور من الواجهة لا يمنح صلاحية.
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+## أوامر التحقق
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+- `npm test` — اختبارات Node للمزوّدات، المصادقة، الصلاحيات، التنقل، الصوت، تتبع الرأس، وعقود قاعدة البيانات الثابتة.
+- `npm run test:e2e` — Chromium على منفذ محلي معزول؛ يغطي مسارات الدخول التجريبية، التنقل، التسميات، الاستجابة، وبعض سلوك الوسائل المساعدة. لا يثبت رحلات الأدوار المصادق عليها أو تكامل Supabase الحي.
+- `npm run lint` — ESLint.
+- `npm run build` — TypeScript وبناء Vite وفحص عزل ملفات Demo.
+- `npm run prepare:test:supabase` — يجهز مجلدًا مؤقتًا منفصلًا، بمعرّف مشروع ومنافذ مختلفة، ونسخة من migrations واختبارات SQL الحالية دون seed. بعد توفر Supabase CLI وDocker، نفّذ أوامر `supabase start` و`supabase db reset` التي يطبعها الأمر لذلك المجلد، ثم عيّن `SUPABASE_TEST_WORKDIR` للمسار المطبوع وشغّل `npm run test:auth`, `npm run test:storage`, و`npm run test:db`. حارس التشغيل يرفض مجلد المستودع، ومعرّف المشروع غير المخصص، ونسخ migrations أو اختبارات SQL الناقصة أو القديمة.
+- `npm run test:auth` و`npm run test:storage` و`npm run test:db` — اختبارات Auth وStorage وPostgreSQL/pgTAP تستخدم مجلد الاختبار المعزول فقط. لا تتصل بمشروع Supabase الذي يعمل من جذر المستودع.
+- اختبارات RLS وRPC الثابتة موجودة في `tests/databaseDesign.test.mjs`; اختبار PostgreSQL الفعلي يتم عبر `npm run test:db` بعد تشغيل stack disposable وتطبيق migrations في مجلده.
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+اختبارات المصدر وmocks لا تثبت سلوك PostgreSQL أو RLS فعليًا. يلزم تشغيل اختبارات الأدوار والمصادقة وStorage على Supabase مؤقت معزول قبل اعتبار تلك التكاملات متحققة.
 
-```
+## التحكم المساعد والبيانات
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+- التحكم الصوتي اختياري ويستخدم واجهة التعرف على الكلام المتاحة في المتصفح. قد تعتمد معالجة الصوت على المتصفح أو خدمة خارجية؛ راجع إشعار الخصوصية في الواجهة.
+- تتبع الرأس اختياري. تحليل الإطارات محلي في المتصفح، لكن بدء الجلسة يحمّل ملفات MediaPipe والنموذج من jsDelivr وGoogle. لا يرفع التطبيق إطارات الفيديو.
+- ملفات الدروس تُرفع إلى حاويات Supabase خاصة. حدود الحجم والأنواع وسياسات القراءة والكتابة موثقة في [`docs/STORAGE_DESIGN.md`](docs/STORAGE_DESIGN.md). فحص البرامج الضارة وسياسة الاحتفاظ والحذف يحتاجان إعدادًا تشغيليًا منفصلًا.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## الحالة وحدود الجاهزية
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
+نجاح البناء والاختبارات المحلية لا يعني اعتماد أمان RLS أو صلاحيات الأدوار أو توافق قارئ الشاشة أو دقة الكاميرا والميكروفون على أجهزة المستخدمين. لا يُعد هذا المستودع بحد ذاته إثباتًا للجاهزية الإنتاجية أو التشغيلية. راجع نتائج الاختبارات الفعلية والبيئة المستهدفة قبل أي تجربة مع مستخدمين.

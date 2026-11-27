@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveDisposableSupabaseTestWorkdir } from './disposableSupabaseTestEnv.mjs'
 
 const targets = {
   storage: new URL('./storage-api.integration.mjs', import.meta.url),
@@ -10,10 +12,20 @@ const targets = {
 const target = targets[process.argv[2]]
 assert.ok(target, 'Choose the local Storage or Auth integration suite.')
 
+const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+let testWorkdir
+try {
+  testWorkdir = await resolveDisposableSupabaseTestWorkdir(process.env.SUPABASE_TEST_WORKDIR, repositoryRoot)
+} catch (error) {
+  console.error(error instanceof Error ? error.message : 'Invalid disposable Supabase test environment.')
+  process.exit(1)
+}
+
 // Prefer a CLI already installed on PATH. Fall back to npx's normal local CLI
 // resolution/download without writing CLI output or secrets to the console.
 const cliResult = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx.cmd --yes supabase status -o env'], {
   encoding: 'utf8',
+  cwd: testWorkdir,
   windowsHide: true,
   env: { ...process.env, CI: 'true', SUPABASE_YES: '1' },
   maxBuffer: 1024 * 1024,

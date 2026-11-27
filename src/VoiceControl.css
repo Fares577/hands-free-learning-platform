@@ -1,8 +1,11 @@
 .voice-page { max-width: 1050px; margin: 0 auto; }
 .voice-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
+.voice-heading-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .voice-page-heading h1 { margin: 0 0 4px; }
 .voice-intro { margin: 0; color: var(--text-secondary); font-size: 13px; }
 .voice-back, .voice-start, .voice-stop { min-height: 44px; padding: 0 17px; border-radius: 9px; font-size: 12px; font-weight: 700; }
+.voice-emergency-stop { min-height: 48px; padding: 0 14px; border: 1px solid #a83d37; border-radius: 9px; color: #fff; background: #a83d37; font: inherit; font-weight: 700; }
+.voice-emergency-stop:hover { background: #842e29; }
 .voice-back { border: 1px solid var(--border); color: var(--text-secondary); background: #fff; }
 .voice-back:hover { background: var(--background); }
 .voice-status-card { display: flex; min-height: 98px; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 21px; border: 1px solid var(--border-soft); border-radius: 13px; background: #fff; box-shadow: var(--shadow-soft); }
@@ -66,11 +69,13 @@
 .voice-page .voice-status-card.is-reconnecting { border-inline-start-color: var(--warning); }
 .voice-page .voice-error { margin-block: 12px; border-color: var(--error); border-radius: var(--radius-md); color: var(--error); background: var(--error-soft); font-size: var(--text-sm); line-height: var(--line-relaxed); }
 .voice-page .voice-status-copy strong { line-height: var(--line-heading); }
-.voice-page :where(.voice-start, .voice-stop, .voice-back) { min-width: var(--target-min); min-height: var(--target-min); }
+.voice-page :where(.voice-start, .voice-stop, .voice-back, .voice-emergency-stop) { min-width: var(--target-min); min-height: var(--target-min); }
 .voice-page .voice-history li { overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .voice-page { padding-inline: 0; }
   .voice-page-heading { gap: var(--space-3); }
+  .voice-heading-actions { align-items: stretch; flex-direction: column; }
+  .voice-heading-actions > button { width: 100%; }
   .voice-status-card { padding: var(--space-4); }
   .voice-status-copy { align-items: flex-start; }
   .voice-result-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }

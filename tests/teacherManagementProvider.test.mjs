@@ -19,12 +19,12 @@ after(async () => Promise.all([rm(modulePath, { force: true }), rm(authStubPath,
 
 const version = { id: 'version-1', courseId: 'course-1', versionNumber: 1, title: 'Draft', description: '', status: 'draft', publishedAt: null }
 
-function fakeClient({ userId = 'teacher-current', aal = 'aal1', errors = {} } = {}) {
+function fakeClient({ userId = 'teacher-current', aal = 'aal1', errors = {}, storageRemoveError = null } = {}) {
   const calls = []
   const data = {
     courses: [{ id: 'course-1', owner_teacher_id: 'teacher-current', slug: 'course-one', scope: 'public', archived_at: null }, { id: 'course-other', owner_teacher_id: 'someone-else', slug: 'private-course', scope: 'public', archived_at: null }],
     course_versions: [{ id: version.id, course_id: version.courseId, version_number: 1, title: 'Draft', description: '', status: 'draft', published_at: null }],
-    assessments: [], course_modules: [], lessons: [], lesson_contents: [], assessment_versions: [], assessment_questions: [], assessment_options: [],
+    assessments: [], course_modules: [], lessons: [{ id: 'lesson-1', course_id: 'course-1', course_version_id: version.id }], lesson_contents: [], assessment_versions: [], assessment_questions: [], assessment_options: [],
   }
   const client = {
     auth: { getUser: async () => ({ data: { user: userId ? { id: userId } : null }, error: null }), mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: aal }, error: null }) } },
@@ -61,6 +61,10 @@ function fakeClient({ userId = 'teacher-current', aal = 'aal1', errors = {} } = 
       return query
     },
     async rpc(name, args) { calls.push({ kind: 'rpc', name, args }); return errors[name] ? { data: null, error: errors[name] } : { data: null, error: null } },
+    storage: { from(bucket) { return {
+      async upload(path, _file, options) { calls.push({ kind: 'storage-upload', bucket, path, options }); return { data: { path }, error: null } },
+      async remove(paths) { calls.push({ kind: 'storage-remove', bucket, paths }); return { data: null, error: storageRemoveError } },
+    } } },
   }
   return { client, calls, data }
 }
@@ -87,6 +91,47 @@ test('teacher review submission calls the existing review workflow only for draf
   await provider.submitTeacherCourseForReview(version, client)
   assert.deepEqual(calls.find((call) => call.kind === 'rpc'), { kind: 'rpc', name: 'submit_course_version_for_review', args: { p_version_id: version.id } })
   await assert.rejects(provider.submitTeacherCourseForReview({ ...version, status: 'published' }, client), (error) => error.kind === 'not-draft')
+})
+
+test('teacher can build a draft course through lesson content and submit that draft for review', async () => {
+  const { client, calls, data } = fakeClient()
+  await provider.createDraftCourse('algebra-basics', 'مبادئ الجبر', 'مقدمة قصيرة', client)
+  const draft = { ...version, id: 'course_versions-1', courseId: 'courses-1' }
+  await provider.createDraftModule(draft, 'المعادلات', '', client)
+  const moduleId = 'course_modules-1'
+  const lessonId = await provider.createDraftLesson(draft, moduleId, 'حل معادلة', '', client)
+  await provider.saveDraftLessonContent(draft, lessonId, 'حل معادلة', '', 'اعزل المتغير أولًا.', client)
+  const assessmentVersionId = await provider.createDraftAssessment(draft, 'تقييم الجبر', '', 15, client)
+  await provider.addDraftAssessmentQuestion(assessmentVersionId, { type: 'multiple_choice', prompt: 'ما قيمة س إذا س + 2 = 5؟', points: 1, options: ['٢', '٣'], correctOptionIndex: 1 }, client)
+  await provider.submitTeacherCourseForReview(draft, client)
+
+  assert.equal(data.courses.find((row) => row.id === 'courses-1').owner_teacher_id, 'teacher-current')
+  assert.equal(data.course_versions.find((row) => row.id === draft.id).status, 'draft')
+  assert.equal(data.course_modules.find((row) => row.id === moduleId).course_version_id, draft.id)
+  assert.equal(data.lessons.find((row) => row.id === lessonId).module_id, moduleId)
+  assert.equal(data.lesson_contents.find((row) => row.lesson_id === lessonId).body, 'اعزل المتغير أولًا.')
+  assert.equal(data.assessment_questions.length, 1)
+  assert.equal(calls.some((call) => call.kind === 'rpc' && call.name === 'submit_course_version_for_review'), true)
+})
+
+test('failed attachment metadata removes the newly uploaded object when the server confirmed rejection', async () => {
+  const { client, calls } = fakeClient({ errors: { lesson_attachments: { code: '42501', status: 403 } } })
+  const file = Object.assign(new Blob(['sample'], { type: 'application/pdf' }), { name: 'lesson.pdf' })
+  await assert.rejects(provider.uploadDraftLessonAttachment(version, 'lesson-1', file, client), (error) => error.kind === 'access-denied')
+  const uploaded = calls.find((call) => call.kind === 'storage-upload')
+  const removed = calls.find((call) => call.kind === 'storage-remove')
+  assert.ok(uploaded)
+  assert.deepEqual(removed, { kind: 'storage-remove', bucket: 'lesson-documents', paths: [uploaded.path] })
+})
+
+test('attachment upload reports partial state when cleanup fails or metadata outcome is unknown', async () => {
+  const file = Object.assign(new Blob(['sample'], { type: 'application/pdf' }), { name: 'lesson.pdf' })
+  const cleanupFailure = fakeClient({ errors: { lesson_attachments: { code: '23514' } }, storageRemoveError: { statusCode: '404' } })
+  await assert.rejects(provider.uploadDraftLessonAttachment(version, 'lesson-1', file, cleanupFailure.client), (error) => error.kind === 'partial-upload')
+
+  const uncertain = fakeClient({ errors: { lesson_attachments: Object.assign(new TypeError('network response lost'), { code: 'ECONNRESET' }) } })
+  await assert.rejects(provider.uploadDraftLessonAttachment(version, 'lesson-1', file, uncertain.client), (error) => error.kind === 'partial-upload')
+  assert.equal(uncertain.calls.some((call) => call.kind === 'storage-remove'), false, 'do not delete a possibly committed attachment after an unknown network outcome')
 })
 
 test('creates a new assessment draft under a published course and rejects frozen course states', async () => {

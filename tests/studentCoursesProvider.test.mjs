@@ -16,13 +16,13 @@ const compiled = ts.transpile(source, { module: ts.ModuleKind.ESNext, target: ts
 
 await writeFile(modulePath, compiled, 'utf8')
 await writeFile(authStubPath, 'export function getSupabaseAuthClient() { throw new Error("unexpected default client") }\n', 'utf8')
-const { loadStudentCourses, loadStudentCourseProgress, StudentCoursesError } = await import(pathToFileURL(modulePath).href)
+const { joinClassByCode, loadStudentCourses, loadStudentCourseProgress, respondToClassInvitation, StudentCoursesError } = await import(pathToFileURL(modulePath).href)
 
 after(async () => {
   await Promise.all([rm(modulePath, { force: true }), rm(authStubPath, { force: true })])
 })
 
-function fakeClient({ userId = 'student-a', enrollments = [], publicCourses = [], assignments = [], modules = [], lessons = [], completions = [], errors = {} } = {}) {
+function fakeClient({ userId = 'student-a', roles = [{ user_id: 'student-a', role: 'student', revoked_at: null }], enrollments = [], publicCourses = [], assignments = [], modules = [], lessons = [], completions = [], errors = {}, rpcErrors = {} } = {}) {
   const calls = []
   const client = {
     auth: { getUser: async () => ({ data: { user: userId ? { id: userId } : null }, error: null }) },
@@ -41,6 +41,7 @@ function fakeClient({ userId = 'student-a', enrollments = [], publicCourses = []
           const eq = (column) => filters.find(([kind, key]) => kind === 'eq' && key === column)?.[2]
           const inValues = (column) => filters.find(([kind, key]) => kind === 'in' && key === column)?.[2] ?? []
           let data = []
+          if (table === 'user_roles') data = roles.filter((row) => row.user_id === eq('user_id') && row.role === eq('role') && row.revoked_at === null)
           if (table === 'class_enrollments') data = enrollments.filter((row) => row.student_id === eq('student_id') && row.status === eq('status'))
           if (table === 'course_versions') data = publicCourses.filter((row) => row.status === eq('status') && row.courses?.scope === eq('courses.scope'))
           if (table === 'class_courses') data = assignments.filter((row) => inValues('class_id').includes(row.class_id) && row.unassigned_at === null && row.course_version?.status === eq('course_version.status'))
@@ -51,6 +52,10 @@ function fakeClient({ userId = 'student-a', enrollments = [], publicCourses = []
         },
       }
       return query
+    },
+    async rpc(name, args) {
+      calls.push({ kind: 'rpc', name, args })
+      return { data: null, error: rpcErrors[name] ?? null }
     },
   }
   return { client, calls }
@@ -115,6 +120,32 @@ test('scopes enrollment lookup to the current user and cannot mix another studen
 test('treats a missing authenticated user as access denied', async () => {
   const { client } = fakeClient({ userId: null })
   await assert.rejects(loadStudentCourses(client), (error) => error instanceof StudentCoursesError && error.kind === 'access-denied')
+})
+
+test('student class membership uses the authenticated student role and existing join and invitation RPCs', async () => {
+  const { client, calls } = fakeClient()
+  await joinClassByCode(' abcdEFGH1234 ', client)
+  await respondToClassInvitation('invitation-1', true, client)
+  await respondToClassInvitation('invitation-2', false, client)
+  assert.deepEqual(calls.filter((call) => call.kind === 'rpc'), [
+    { kind: 'rpc', name: 'request_class_join', args: { p_join_code: 'abcdEFGH1234' } },
+    { kind: 'rpc', name: 'respond_to_class_invitation', args: { p_invitation_id: 'invitation-1', p_accept: true } },
+    { kind: 'rpc', name: 'respond_to_class_invitation', args: { p_invitation_id: 'invitation-2', p_accept: false } },
+  ])
+
+  const teacher = fakeClient({ roles: [{ user_id: 'student-a', role: 'teacher', revoked_at: null }] })
+  await assert.rejects(joinClassByCode('abcdEFGH1234', teacher.client), (error) => error instanceof StudentCoursesError && error.kind === 'access-denied')
+  assert.equal(teacher.calls.some((call) => call.kind === 'rpc'), false)
+  await assert.rejects(joinClassByCode('short', client), (error) => error instanceof StudentCoursesError && error.kind === 'unavailable')
+})
+
+test('class invitation responses require a signed-in student and surface server authorization failures', async () => {
+  const anonymous = fakeClient({ userId: null })
+  await assert.rejects(respondToClassInvitation('invitation-1', true, anonymous.client), (error) => error instanceof StudentCoursesError && error.kind === 'access-denied')
+  assert.equal(anonymous.calls.some((call) => call.kind === 'rpc'), false)
+
+  const denied = fakeClient({ rpcErrors: { respond_to_class_invitation: { status: 403, code: '42501' } } })
+  await assert.rejects(respondToClassInvitation('invitation-owned-by-another-student', true, denied.client), (error) => error instanceof StudentCoursesError && error.kind === 'access-denied')
 })
 
 test('builds progress summaries in module and lesson order and returns the next incomplete lesson', async () => {

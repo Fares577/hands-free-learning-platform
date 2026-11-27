@@ -23,12 +23,12 @@ const assessmentRow = { id: ids.version, assessment_id: ids.assessment, title: '
 const questionRow = { id: ids.question, assessment_version_id: ids.version, question_type: 'multiple_choice', prompt: 'سؤال', points: 2, position: 1 }
 const reviewRow = { question_id: ids.question, prompt: 'سؤال', question_type: 'multiple_choice', response_text: null, selected_option: 'الخيار', correct: true, correct_option: 'الخيار', accepted_text_answers: null, explanation: 'توضيح' }
 
-function fakeClient({ errors = {}, signedIn = true, latestAttempt = null } = {}) {
+function fakeClient({ errors = {}, signedIn = true, latestAttempt = null, savedAnswers = [] } = {}) {
   const calls = []
   const rows = {
     assessment_versions: [assessmentRow], assessment_attempts: latestAttempt ? [latestAttempt] : [],
     assessment_questions: [questionRow], assessment_options: [{ id: ids.option, question_id: ids.question, option_text: 'الخيار', position: 1 }],
-    assessment_answers: [],
+    assessment_answers: savedAnswers,
   }
   const client = {
     auth: { getUser: async () => ({ data: { user: signedIn ? { id: 'current-student' } : null }, error: null }) },
@@ -86,6 +86,22 @@ test('runs the student attempt lifecycle through existing RPCs', async () => {
   assert.equal(submitted.review[0].correct, true)
   assert.deepEqual(calls.filter((call) => call.kind === 'rpc').map((call) => call.name), ['start_assessment_attempt', 'save_assessment_answer', 'submit_assessment_attempt', 'get_assessment_review'])
   assert.ok(calls.filter((call) => call.kind === 'select').every((call) => !call.fields.includes('assessment_answer_keys')))
+})
+
+test('resumes an in-progress assessment with answers saved before leaving the page', async () => {
+  const latestAttempt = { id: ids.attempt, assessment_version_id: ids.version, student_id: 'current-student', status: 'in_progress', score: null, max_score: null, started_at: '2026-11-11T10:00:00Z', submitted_at: null }
+  const savedAnswer = { attempt_id: ids.attempt, question_id: ids.question, selected_option_id: ids.option, response_text: null }
+  const { client, calls } = fakeClient({ latestAttempt, savedAnswers: [savedAnswer] })
+
+  const available = await provider.loadStudentAssessments(client)
+  assert.equal(available.assessments[0].latestAttempt.id, ids.attempt)
+  const resumed = await provider.startOrResumeAssessmentAttempt(available.assessments[0], client)
+  assert.deepEqual(resumed, {
+    attempt: { id: ids.attempt, assessmentVersionId: ids.version, status: 'in_progress', score: null, maxScore: null, startedAt: latestAttempt.started_at, submittedAt: null },
+    responses: [{ questionId: ids.question, optionId: ids.option, text: null }],
+  })
+  assert.ok(calls.some((call) => call.kind === 'query' && call.table === 'assessment_answers' && call.filters.some(([kind, column, value]) => kind === 'eq' && column === 'attempt_id' && value === ids.attempt)))
+  assert.equal(calls.some((call) => call.kind === 'select' && call.fields.includes('assessment_answer_keys')), false)
 })
 
 test('returns empty when no published assessments are visible', async () => {

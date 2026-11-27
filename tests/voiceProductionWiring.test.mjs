@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 
 const authSource = await readFile(new URL('../src/auth/AuthApp.tsx', import.meta.url), 'utf8')
+const demoSource = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8')
 const voiceSource = await readFile(new URL('../src/VoiceControl.tsx', import.meta.url), 'utf8')
 const providerSource = await readFile(new URL('../src/assistive/AssistiveControlProvider.tsx', import.meta.url), 'utf8')
 const registrySource = await readFile(new URL('../src/assistive/roleActions.ts', import.meta.url), 'utf8')
@@ -39,4 +40,13 @@ test('the microphone is opt-in and recognition is aborted when the voice panel u
   assert.match(voiceSource, /return \(\) => \{[\s\S]*?recognition\.abort\(\)/)
   assert.match(authSource, /onClick=\{\(\) => setExpanded\(\(open\) => !open\)\}/)
   assert.doesNotMatch(voiceSource, /localStorage|sessionStorage|indexedDB/i)
+})
+
+test('AppShell emergency stop disables head tracking and prevents late voice results', () => {
+  assert.match(authSource, /headTrackingStopRef\.current\?\.\(\)/)
+  assert.match(authSource, /voiceInput\.setActive\(false\)[\s\S]*?headInput\.setActive\(false\)[\s\S]*?setEmergencyStopVersion/)
+  assert.match(voiceSource, /emergencyVersionRef\.current = emergencyStopVersion[\s\S]*?disableVoiceControl\(\)/)
+  assert.match(voiceSource, /recognitionRef\.current !== recognition \|\| !enabledRef\.current/)
+  assert.match(voiceSource, /onEmergencyStop && <button[^>]*className="voice-emergency-stop" onClick=\{onEmergencyStop\}/)
+  assert.match(demoSource, /emergencyStopVersion=\{emergencyStopVersion\} onEmergencyStop=\{emergencyStop\}/)
 })

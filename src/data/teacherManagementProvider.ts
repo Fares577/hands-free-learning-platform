@@ -138,7 +138,18 @@ export async function uploadDraftLessonAttachment(version: ManagedCourseVersion,
   const uploaded = await client.storage.from(bucket).upload(objectPath, file, { contentType: file.type, upsert: false })
   if (uploaded.error) check(null, uploaded.error)
   const metadata = await client.from('lesson_attachments').insert({ lesson_id: lessonId, bucket_id: bucket, object_path: objectPath, content_type: contentType, mime_type: file.type, size_bytes: file.size, display_name: file.name.slice(0, 240), created_by: userId })
-  if (metadata.error) throw new TeacherManagementError('partial-upload')
+  if (metadata.error) {
+    const metadataError = metadata.error as NonNullable<ErrorLike>
+    const confirmedFailure = typeof metadataError.status === 'number' || (typeof metadataError.code === 'string' && /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(metadataError.code))
+    if (!confirmedFailure) throw new TeacherManagementError('partial-upload')
+    try {
+      const cleanup = await client.storage.from(bucket).remove([objectPath])
+      if (cleanup.error) throw new TeacherManagementError('partial-upload')
+    } catch {
+      throw new TeacherManagementError('partial-upload')
+    }
+    check(null, metadataError)
+  }
   check(metadata.data, null)
 }
 

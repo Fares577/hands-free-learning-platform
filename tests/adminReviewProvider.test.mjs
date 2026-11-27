@@ -17,7 +17,7 @@ await writeFile(authStubPath, 'export function getSupabaseAuthClient() { throw n
 const provider = await import(pathToFileURL(modulePath).href)
 after(async () => Promise.all([rm(modulePath, { force: true }), rm(authStubPath, { force: true })]))
 
-function fakeClient({ aal = 'aal2', role = 'administrator', errors = {}, profiles = [], userRoleRows } = {}) {
+function fakeClient({ aal = 'aal2', role = 'administrator', errors = {}, profiles = [], roleRows } = {}) {
   const calls = []
   const client = {
     auth: { getUser: async () => ({ data: { user: { id: 'admin-current' } }, error: null }), mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: aal }, error: null }) } },
@@ -29,7 +29,7 @@ function fakeClient({ aal = 'aal2', role = 'administrator', errors = {}, profile
         then(resolve, reject) {
           calls.push({ kind: 'select', table, filters })
           if (errors[table]) return Promise.resolve({ data: null, error: errors[table] }).then(resolve, reject)
-          const data = table === 'profiles' ? profiles : table === 'user_roles' ? userRoleRows ? [{ role: 'administrator', user_id: 'admin-current', granted_at: '2026-01-01', revoked_at: null }, ...userRoleRows] : (role === 'administrator' ? [{ role, user_id: 'admin-current', granted_at: '2026-01-01', revoked_at: null }] : []) : []
+          const data = table === 'profiles' ? profiles : table === 'user_roles' ? roleRows ?? (role === 'administrator' ? [{ role, user_id: 'admin-current', granted_at: '2026-01-01', revoked_at: null }] : []) : []
           const filtered = data.filter((row) => filters.every(([kind, column, value]) => kind === 'eq' ? row[column] === value : kind === 'is' ? (row[column] ?? null) === value : kind === 'in' ? value.includes(row[column]) : true))
           const paged = query.rangeValue ? filtered.slice(query.rangeValue[0], query.rangeValue[1] + 1) : filtered
           return Promise.resolve({ data: paged, count: table === 'profiles' && query.countRequested ? filtered.length : null, error: null }).then(resolve, reject)
@@ -57,6 +57,25 @@ test('checks administrator role and AAL2 before reading queue data', async () =>
   const admin = fakeClient()
   await provider.assertAdministratorAal2(admin.client)
   assert.equal(admin.calls.some((call) => call.table === 'user_roles'), true)
+})
+
+test('rejects revoked or other-user administrator roles and blocks detail reads until live AAL2', async () => {
+  for (const roleRow of [
+    { role: 'administrator', user_id: 'admin-current', granted_at: '2026-01-01', revoked_at: '2026-02-01' },
+    { role: 'administrator', user_id: 'another-user', granted_at: '2026-01-01', revoked_at: null },
+  ]) {
+    const denied = fakeClient({ roleRows: [roleRow] })
+    await assert.rejects(provider.loadAdminReviewQueue(denied.client), (error) => error.kind === 'access-denied')
+    assert.equal(denied.calls.some((call) => call.table === 'content_reviews'), false)
+    assert.deepEqual(denied.calls.find((call) => call.table === 'user_roles').filters, [
+      ['eq', 'user_id', 'admin-current'], ['eq', 'role', 'administrator'], ['is', 'revoked_at', null],
+    ])
+  }
+
+  const lowAssurance = fakeClient({ aal: 'aal1' })
+  await assert.rejects(provider.loadReviewDetails(pendingItem, lowAssurance.client), (error) => error.kind === 'aal2-required')
+  assert.equal(lowAssurance.calls.some((call) => call.table === 'course_modules' || call.table === 'lessons'), false)
+  assert.equal(lowAssurance.calls.some((call) => call.table === 'user_roles'), false)
 })
 
 test('sends approval and rejection reason through the existing review RPC', async () => {
@@ -94,7 +113,8 @@ test('teacher application rejection requires a note and duplicate decisions map 
 test('loads paged profiles with only active roles after the administrator check', async () => {
   const { client, calls } = fakeClient({
     profiles: [{ id: 'user-1', display_name: 'ليلى', created_at: '2026-02-01' }, { id: 'user-2', display_name: 'علي', created_at: '2026-01-01' }],
-    userRoleRows: [
+    roleRows: [
+      { user_id: 'admin-current', role: 'administrator', granted_at: '2026-01-01', revoked_at: null },
       { user_id: 'user-1', role: 'teacher', granted_at: '2026-02-02', revoked_at: null },
       { user_id: 'user-2', role: 'student', granted_at: '2026-01-02', revoked_at: '2026-01-03' },
     ],

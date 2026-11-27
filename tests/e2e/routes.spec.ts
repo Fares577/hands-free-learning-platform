@@ -165,6 +165,26 @@ test('assistive controls disclose voice privacy and announce head tracking state
   await expect(page.getByRole('switch', { name: 'التغذية الراجعة الصوتية، غير متاحة حاليًا' })).toBeDisabled()
 })
 
+test('head tracking asks for camera permission only after explicit start and reports denial', async ({ page }) => {
+  await page.addInitScript(() => {
+    const counters = window as Window & { __cameraRequests?: number }
+    counters.__cameraRequests = 0
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => { counters.__cameraRequests = (counters.__cameraRequests ?? 0) + 1; throw new DOMException('Camera permission denied', 'NotAllowedError') } },
+    })
+  })
+  watchBrowser(page)
+  await page.goto('/demo.html')
+  await page.getByRole('button', { name: 'اختبار تتبّع الرأس' }).click()
+  expect(await page.evaluate(() => (window as Window & { __cameraRequests?: number }).__cameraRequests)).toBe(0)
+
+  await page.getByRole('button', { name: 'بدء الكاميرا' }).click()
+  await expect(page.locator('.head-error')).toContainText('لم يُسمح باستخدام الكاميرا')
+  await expect(page.getByText('تم رفض إذن الكاميرا').first()).toBeVisible()
+  expect(await page.evaluate(() => (window as Window & { __cameraRequests?: number }).__cameraRequests)).toBe(1)
+})
+
 test('speech recognition starts only after the user presses enable and stops when its panel closes', async ({ page }) => {
   await page.addInitScript(() => {
     const windowWithSpeechCounters = window as Window & { __speechStarts?: number; __speechStops?: number; __speechAborts?: number }
@@ -193,6 +213,68 @@ test('speech recognition starts only after the user presses enable and stops whe
   await page.getByRole('button', { name: 'إغلاق اختبار التحكم الصوتي' }).click()
   expect(await page.evaluate(() => (window as Window & { __speechStops?: number }).__speechStops)).toBe(1)
   expect(await page.evaluate(() => (window as Window & { __speechAborts?: number }).__speechAborts)).toBe(1)
+})
+
+test('speech recognition denial stops the microphone and a later permission grant can recover', async ({ page }) => {
+  await page.addInitScript(() => {
+    const counters = window as Window & { __speechStarts?: number }
+    counters.__speechStarts = 0
+    class DeniedSpeechRecognition {
+      onstart: (() => void) | null = null
+      onend: (() => void) | null = null
+      onresult: ((event: unknown) => void) | null = null
+      onerror: ((event: { error: string }) => void) | null = null
+      start() {
+        counters.__speechStarts = (counters.__speechStarts ?? 0) + 1
+        if (counters.__speechStarts === 1) queueMicrotask(() => this.onerror?.({ error: 'not-allowed' }))
+        else this.onstart?.()
+      }
+      stop() {}
+      abort() { this.onend?.() }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: DeniedSpeechRecognition })
+  })
+  watchBrowser(page)
+  await page.goto('/demo.html')
+  await page.getByRole('button', { name: 'اختبار التحكم الصوتي' }).click()
+  await page.getByRole('button', { name: 'تفعيل التحكم الصوتي' }).click()
+
+  await expect(page.locator('.voice-error')).toContainText('لم يُسمح باستخدام الميكروفون')
+  await expect(page.getByRole('button', { name: 'تفعيل التحكم الصوتي' })).toBeEnabled()
+  await expect(page.getByText('الميكروفون يحتاج إلى إذن.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'تفعيل التحكم الصوتي' }).click()
+  await expect(page.locator('.voice-status-card')).toHaveClass(/is-listening/)
+  await expect(page.locator('.voice-error')).toHaveCount(0)
+  expect(await page.evaluate(() => (window as Window & { __speechStarts?: number }).__speechStarts)).toBe(2)
+})
+
+test('emergency stop immediately disables an active voice session', async ({ page }) => {
+  await page.addInitScript(() => {
+    const counters = window as Window & { __speechStarts?: number; __speechStops?: number }
+    counters.__speechStarts = 0
+    counters.__speechStops = 0
+    class MockSpeechRecognition {
+      onstart: (() => void) | null = null
+      onend: (() => void) | null = null
+      onresult: ((event: unknown) => void) | null = null
+      onerror: ((event: unknown) => void) | null = null
+      start() { counters.__speechStarts = (counters.__speechStarts ?? 0) + 1; this.onstart?.() }
+      stop() { counters.__speechStops = (counters.__speechStops ?? 0) + 1; this.onend?.() }
+      abort() { this.onend?.() }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: MockSpeechRecognition })
+  })
+  watchBrowser(page)
+  await page.goto('/demo.html')
+  await page.getByRole('button', { name: 'اختبار التحكم الصوتي' }).click()
+  await page.getByRole('button', { name: 'تفعيل التحكم الصوتي' }).click()
+  expect(await page.evaluate(() => (window as Window & { __speechStarts?: number }).__speechStarts)).toBe(1)
+
+  await page.getByRole('button', { name: 'إيقاف طارئ للصوت والكاميرا' }).click()
+  await expect(page.getByRole('button', { name: 'تفعيل التحكم الصوتي' })).toBeEnabled()
+  await expect(page.getByText('تم إرسال أمر الإيقاف إلى الميكروفون والكاميرا.')).toBeVisible()
+  expect(await page.evaluate(() => (window as Window & { __speechStops?: number }).__speechStops)).toBe(1)
 })
 
 test('closed mobile navigation is skipped by keyboard focus', async ({ page }) => {

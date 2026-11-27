@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AdminReviewError, changeAdminUserRole, loadAdminUsers, type AdminUser, type AdminUserRole } from '../data/adminReviewProvider'
 
 const pageSize = 25
@@ -32,6 +32,7 @@ export default function AdminUserManagementPanel() {
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [feedbackIsError, setFeedbackIsError] = useState(false)
+  const returnFocusRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     let active = true
@@ -52,10 +53,16 @@ export default function AdminUserManagementPanel() {
     if (pendingChange) document.getElementById('admin-user-confirm-title')?.focus()
   }, [pendingChange])
 
-  function requestChange(change: RoleChange) {
+  function requestChange(change: RoleChange, trigger: HTMLButtonElement) {
+    returnFocusRef.current = trigger
     setPendingChange(change)
     setNote('')
     setFeedback('')
+  }
+
+  function cancelChange() {
+    setPendingChange(null)
+    window.requestAnimationFrame(() => returnFocusRef.current?.focus({ preventScroll: true }))
   }
 
   async function confirmChange() {
@@ -70,6 +77,7 @@ export default function AdminUserManagementPanel() {
       setNote('')
       setState('loading')
       setReload((value) => value + 1)
+      window.requestAnimationFrame(() => document.getElementById('admin-user-management-title')?.focus({ preventScroll: true }))
     } catch (error) {
       setFeedback(errorText(error))
       setFeedbackIsError(true)
@@ -109,13 +117,13 @@ export default function AdminUserManagementPanel() {
         <dl className="admin-status-list"><div><dt>تاريخ إنشاء الملف</dt><dd><time dateTime={user.createdAt}>{new Date(user.createdAt).toLocaleDateString('ar-EG')}</time></dd></div><div><dt>حالة صلاحية المنصة</dt><dd>{user.activeRole ? 'نشطة' : 'غير نشطة'}</dd></div></dl>
         {selfAdministrator ? <p className="admin-action-hint">لا يمكن تغيير صلاحية المسؤول الحالي من هذه الجلسة.</p> : <div className="admin-user-role-actions">
           <label htmlFor={`admin-user-role-${user.id}`}>الدور المراد تعيينه<select id={`admin-user-role-${user.id}`} value={roleSelection} onChange={(event) => setSelectedRoles((current) => ({ ...current, [user.id]: event.target.value as AdminUserRole }))} disabled={busy || Boolean(pendingChange)}>{roles.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}</select></label>
-          <button className="destination-action" type="button" disabled={busy || Boolean(pendingChange) || user.activeRole === roleSelection} onClick={() => requestChange({ user, role: roleSelection, grant: true })}>{user.activeRole ? 'تغيير الدور' : 'تعيين الدور'}</button>
-          {user.activeRole && <button className="destination-action danger" type="button" disabled={busy || Boolean(pendingChange)} onClick={() => requestChange({ user, role: user.activeRole!, grant: false })}>إلغاء الدور النشط</button>}
+          <button className="destination-action" type="button" disabled={busy || Boolean(pendingChange) || user.activeRole === roleSelection} onClick={(event) => requestChange({ user, role: roleSelection, grant: true }, event.currentTarget)}>{user.activeRole ? 'تغيير الدور' : 'تعيين الدور'}</button>
+          {user.activeRole && <button className="destination-action danger" type="button" disabled={busy || Boolean(pendingChange)} onClick={(event) => requestChange({ user, role: user.activeRole!, grant: false }, event.currentTarget)}>إلغاء الدور النشط</button>}
         </div>}
         {pendingChange?.user.id === user.id && <section className="admin-decision-panel" aria-labelledby="admin-user-confirm-title">
           <h4 id="admin-user-confirm-title" tabIndex={-1}>تأكيد {pendingChange.grant ? 'تعيين' : 'إلغاء'} دور {roleLabels[pendingChange.role]} للحساب</h4>
           <label htmlFor="admin-user-change-note">سبب التغيير <span>(مطلوب للتسجيل في سجل التدقيق)</span><textarea id="admin-user-change-note" value={note} onChange={(event) => setNote(event.target.value)} maxLength={1000} rows={3} /></label>
-          <div className="admin-decision-actions"><button type="button" className="destination-action" disabled={busy || !note.trim()} onClick={() => void confirmChange()}>{busy ? 'جارٍ الحفظ…' : 'تأكيد التغيير'}</button><button type="button" className="destination-action secondary" disabled={busy} onClick={() => setPendingChange(null)}>إلغاء</button></div>
+          <div className="admin-decision-actions"><button type="button" className="destination-action" disabled={busy || !note.trim()} onClick={() => void confirmChange()}>{busy ? 'جارٍ الحفظ…' : 'تأكيد التغيير'}</button><button type="button" className="destination-action secondary" disabled={busy} onClick={cancelChange}>إلغاء</button></div>
         </section>}
       </article>
     })}</div>}

@@ -12,6 +12,8 @@
     "test:e2e:ui": "node scripts/run-e2e.mjs --ui",
     "test:storage": "node scripts/run-local-integration.mjs storage",
     "test:auth": "node scripts/run-local-integration.mjs auth",
+    "test:db": "node scripts/run-local-db-tests.mjs",
+    "prepare:test:supabase": "node scripts/prepare-local-integration.mjs",
     "test:voice": "node --test tests/interpretCommand.test.mjs",
     "preview": "vite preview"
   },
