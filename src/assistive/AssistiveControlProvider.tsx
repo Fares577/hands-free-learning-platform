@@ -90,6 +90,9 @@ export function AssistiveControlProvider({ role, page, actions, children }: {
       ? sources.includes(source) ? sources : [...sources, source]
       : sources.filter((item) => item !== source)
     setState((current) => ({ ...current, status: activeSourcesRef.current.length ? 'active' : current.status === 'active' ? 'idle' : current.status, activeSources: activeSourcesRef.current }))
+    if (source === 'dictation' && !active && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('assistive-dictation-stop'))
+    }
   }, [])
   const input = useCallback((source: AssistiveInputSource) => createAssistiveInputAdapter(source, dispatch, setSourceActive), [dispatch, setSourceActive])
   const value = useMemo(() => ({ context, state, setPage, dispatch, dispatchVoiceIntent, availableVoiceIntents, registerHandler, input }), [availableVoiceIntents, context, dispatch, dispatchVoiceIntent, input, registerHandler, setPage, state])

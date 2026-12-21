@@ -1,3 +1,5 @@
+> Historical snapshot: any root-directory `db reset` instructions below are superseded. Use [SETUP_SUPABASE.md](./SETUP_SUPABASE.md), which resets only a marked disposable temporary project.
+
 # تقرير التحقق التشغيلي من قاعدة البيانات
 
 **تاريخ الفحص:** 9 نوفمبر 2026  

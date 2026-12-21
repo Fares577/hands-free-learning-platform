@@ -125,17 +125,17 @@ function App() {
     return () => document.removeEventListener('keydown', closeOnEscape)
   }, [isMobileNavigation, menuOpen])
 
-  const navigateToPage = (page: AppPage) => {
+  const navigateToPage = useCallback((page: AppPage) => {
     dispatchNavigation({ type: 'navigate', page })
     setMenuOpen(false)
     setNotice('')
-  }
+  }, [dispatchNavigation])
 
-  const openCourse = (courseId: string) => dispatchNavigation({ type: 'open-course', courseId })
-  const openLesson = (courseId: string, lessonId: string) => {
+  const openCourse = useCallback((courseId: string) => dispatchNavigation({ type: 'open-course', courseId }), [dispatchNavigation])
+  const openLesson = useCallback((courseId: string, lessonId: string) => {
     setLessonFinishPending(false)
     dispatchNavigation({ type: 'open-lesson', courseId, lessonId })
-  }
+  }, [dispatchNavigation])
   const continueCourse = (courseId: string) => {
     const course = DEMO_COURSES.find((item) => item.id === courseId)
     const lesson = course?.units.flatMap((unit) => unit.lessons).find((item) => !learningProgress.completedLessonIds.includes(item.id))
@@ -149,15 +149,15 @@ function App() {
     setActiveExamAttemptId(null)
     dispatchNavigation({ type: 'open-exam', examId })
   }
-  const confirmFinishLesson = () => {
+  const confirmFinishLesson = useCallback(() => {
     if (navigation.route.kind !== 'lesson') return
     const found = findLesson(navigation.route.courseId, navigation.route.lessonId)
     if (!found || learningProgress.completedLessonIds.includes(found.lesson.id)) return
     setLearningProgress((current) => completeLesson(current, found.course.id, found.lesson.id))
     setLessonFinishPending(false)
     setNotice(`أحسنتِ! اكتمل درس «${found.lesson.title}» وحُفظ تقدمك على هذا الجهاز.`)
-  }
-  const confirmSubmitExam = () => {
+  }, [learningProgress, navigation.route])
+  const confirmSubmitExam = useCallback(() => {
     if (navigation.route.kind !== 'exam') return
     const result = recordExamAttempt(learningProgress, navigation.route.examId, examAnswers)
     if (!result.attempt) return
@@ -165,9 +165,9 @@ function App() {
     setActiveExamAttemptId(result.attempt.id)
     setExamSubmitPending(false)
     setNotice(`تم تسليم الاختبار. نتيجتك ${result.attempt.percent}٪.`)
-  }
+  }, [examAnswers, learningProgress, navigation.route])
 
-  const runEducationCommand = (intent: CommandIntent): string => {
+  const runEducationCommand = useCallback((intent: CommandIntent): string => {
     const route = navigation.route
     const courseIds = DEMO_COURSES.map((course) => course.id)
     const courseIntentIds = { 'open-first-course': 0, 'open-second-course': 1, 'open-third-course': 2 } as const
@@ -236,7 +236,7 @@ function App() {
       return 'تم تسليم الاختبار وحفظ النتيجة على هذا الجهاز.'
     }
     return 'هذا الأمر غير متاح في السياق الحالي.'
-  }
+  }, [activeExamAttemptId, confirmFinishLesson, confirmSubmitExam, examQuestionIndex, examSubmitPending, learningProgress, lessonFinishPending, navigateToPage, navigation.route, openCourse, openLesson])
 
   const backNavigation = useCallback(() => {
     if (!navigation.history.length) return 'لا توجد صفحة سابقة للعودة إليها.'
@@ -314,7 +314,7 @@ function App() {
     const navigationPage = (VOICE_INTENT_PAGES as Partial<Record<CommandIntent, AppPage>>)[intent]
     const actionId = navigationPage ? 'demo.navigate' : `demo.command.${intent}`
     const result = assistive.input('voice').invoke(actionId, `voice:${intent}:${matchedPhrase}`, navigationPage ? { page: navigationPage } : { intent }, intent.startsWith('confirm-'))
-    return result.message
+    return result
   }
   const emergencyStop = useCallback(() => {
     setEmergencyStopVersion((version) => version + 1)
@@ -369,7 +369,7 @@ function App() {
 
         <main id="main" className="main-content">
           {helpGuideOpen && <HelpGuide onClose={() => setHelpGuideOpen(false)} />}
-          {voiceTesterOpen && <VoiceControl availableIntents={DEMO_VOICE_INTENTS} onBack={closeVoiceTester} onNavigate={(intent) => navigateToPage(VOICE_INTENT_PAGES[intent])} onHelp={() => showHelp()} onBackNavigation={backNavigation} onCancel={cancelPendingAction} onEducationCommand={runEducationCommand} onAssistiveIntent={runAssistiveIntent} onInputActiveChange={assistive.input('voice').setActive} emergencyStopVersion={emergencyStopVersion} onEmergencyStop={emergencyStop} onStatusChange={reportVoiceStatus} />}
+          <VoiceControl visible={voiceTesterOpen} availableIntents={DEMO_VOICE_INTENTS} onBack={closeVoiceTester} onNavigate={(intent) => navigateToPage(VOICE_INTENT_PAGES[intent])} onHelp={() => showHelp()} onBackNavigation={backNavigation} onCancel={cancelPendingAction} onEducationCommand={runEducationCommand} onAssistiveIntent={runAssistiveIntent} onNavigationSuccess={() => setVoiceTesterOpen(false)} onInputActiveChange={assistive.input('voice').setActive} emergencyStopVersion={emergencyStopVersion} onEmergencyStop={emergencyStop} onStatusChange={reportVoiceStatus} />
           {headTrackingTesterOpen && <Suspense fallback={<p role="status">جارٍ تحميل اختبار تتبّع الرأس…</p>}><HeadTrackingTester onClose={closeHeadTrackingTester} emergencyStopVersion={emergencyStopVersion} cancelRequest={cancelRequest} routeKey={JSON.stringify(navigation.route)} onStatusChange={reportHeadStatus} onInputActiveChange={assistive.input('head').setActive} onActivateTarget={(target, eventId) => target.dataset.assistivePage ? assistive.input('head').invoke('demo.navigate', eventId, { page: target.dataset.assistivePage }) : assistive.input('head').invoke('demo.activate-visible-target', eventId, { target })} /></Suspense>}
           {notice && <div className="notice-banner" role="status"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="إغلاق التنبيه">×</button></div>}
           <NavigationPage page={activePage} route={navigation.route} progress={learningProgress} examAnswers={examAnswers} examQuestionIndex={examQuestionIndex} examSubmitPending={examSubmitPending} lessonFinishPending={lessonFinishPending} activeExamAttempt={learningProgress.attempts.find((attempt) => attempt.id === activeExamAttemptId) ?? null} voiceStatus={voiceStatus} cameraStatus={headStatus.cameraStatus} faceStatus={headStatus.faceStatus} calibrationStatus={headStatus.calibrated ? 'تمت المعايرة' : 'لم تتم المعايرة'} lastCommand={lastVoiceCommand} lastAction={lastVoiceAction} focusedItem={headStatus.focusedItem} onHelp={showHelp} onEmergencyStop={emergencyStop} onOpenVoice={openVoiceTester} onOpenHeadTracking={openHeadTrackingTester} onDemoAction={setNotice} onOpenCourse={openCourse} onBackToCourseList={() => navigateToPage('courses')} onContinueCourse={continueCourse} onOpenLesson={openLesson} onOpenExams={() => navigateToPage('exams')} onOpenExam={openExam} onSetAnswer={(questionId, answer) => setExamAnswers((answers) => ({ ...answers, [questionId]: answer }))} onQuestionIndex={setExamQuestionIndex} onRequestExamSubmit={() => setExamSubmitPending(true)} onConfirmExamSubmit={confirmSubmitExam} onCancelExamSubmit={() => setExamSubmitPending(false)} onRequestLessonFinish={() => setLessonFinishPending(true)} onConfirmLessonFinish={confirmFinishLesson} onCancelLessonFinish={() => setLessonFinishPending(false)}>

@@ -1,5 +1,5 @@
 begin;
-select plan(100);
+select plan(103);
 
 -- Disposable identities are created inside this test transaction. The auth trigger creates
 -- their profiles and default student role; the rollback removes every fixture at test end.
@@ -284,6 +284,15 @@ select is((select count(*)::int from public.user_roles where user_id='10000000-0
 select is((select count(*)::int from public.audit_logs where target_id='20000000-0000-4000-8000-000000000007' and action='teacher_application.rejected'),1,'Rejected application decision is retained in the audit log');
 select is((select count(*)::int from public.course_versions where id='50000000-0000-4000-8000-000000000003' and status='rejected'),1,'Content review decision changes draft workflow state');
 select is((select count(*)::int from public.audit_logs where target_id='20000000-0000-4000-8000-000000000003' and action='teacher_application.approved'),1,'Approval is written to audit log');
+
+-- AAL2 alone is insufficient after the account is disabled; the server-side helper revokes admin access.
+update public.profiles set disabled_at=now() where id='10000000-0000-4000-8000-000000000006';
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"10000000-0000-4000-8000-000000000006","role":"authenticated","aal":"aal2"}',true);
+select ok(not private.is_admin(),'Disabled administrator no longer has admin authorization');
+select throws_ok($$select public.review_teacher_application('20000000-0000-4000-8000-000000000003',false,'disabled attempt')$$,'42501','Administrator AAL2 role required.','Disabled administrator RPC is rejected');
+select is((select disabled_at is not null from public.profiles where id='10000000-0000-4000-8000-000000000006'),true,'Authenticated account can read its disabled marker');
+reset role;
 
 select * from finish();
 rollback;

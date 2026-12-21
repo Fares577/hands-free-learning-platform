@@ -1,23 +1,40 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
+import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { lazy } from 'react'
+import { m } from 'motion/react'
+import { dsPageEntranceProps } from '../components/ui/motionPresets'
 
 const StudentCoursesScreen = lazy(() => import('../education/StudentCoursesScreen'))
 const TeacherDashboard = lazy(() => import('../education/TeacherDashboard'))
 const AdminReviewDashboard = lazy(() => import('../education/AdminReviewDashboard'))
 const HeadTrackingControl = lazy(() => import('../HeadTrackingTester'))
 import { authService, AuthenticationError, type AccountSnapshot } from './authService'
-import { resolveAccountDestination } from './authRouting'
+import { accountRouteForDestination, isPasswordRecoveryPath, normalizeAccountPath, resolveAccountRoute, type AccountNavigationPath } from './authRouting'
+import { readTeacherApplicationForm } from './teacherApplicationForm'
 import { AssistiveControlProvider } from '../assistive/AssistiveControlProvider'
 import { ADMIN_ASSISTIVE_ACTIONS, STUDENT_ASSISTIVE_ACTIONS, TEACHER_ASSISTIVE_ACTIONS } from '../assistive/roleActions'
 import VoiceControl from '../VoiceControl'
 import { useAssistiveControl } from '../assistive/AssistiveControlProvider'
+import { VoicePageActionController, createBrowserVoicePageEnvironment, type VoicePageIntent } from '../voice/voicePageActions'
+import { COMMAND_REGISTRY } from '../voice/commandRegistry'
 import './AuthApp.css'
 import './AppShell.css'
 
 type AuthPanel = 'login' | 'register' | 'email-pending' | 'forgot-password' | 'reset-password' | 'terms' | 'privacy'
 type MfaGate = 'loading' | 'challenge' | 'enroll' | 'ready' | 'error'
 type Enrollment = { id: string; totp?: { qr_code?: string; secret?: string; uri?: string } }
+
+class LazyFeatureBoundary extends Component<{ children: ReactNode; errorFallback: ReactNode }, { hasError: boolean }> {
+  state = { hasError: false }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  render() {
+    return this.state.hasError ? this.props.errorFallback : this.props.children
+  }
+}
 
 const loginFailure = 'تعذر تسجيل الدخول. تحقق من البريد الإلكتروني وكلمة المرور ثم حاول مجددًا.'
 const genericFailure = 'تعذر إكمال الطلب الآن. حاول مرة أخرى بعد قليل.'
@@ -85,7 +102,7 @@ function Policy({ type, onBack }: { type: 'terms' | 'privacy'; onBack: () => voi
 }
 
 function AuthCard({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
-  return <main className="account-layout">
+  return <m.main {...dsPageEntranceProps} className="account-layout">
     <section className="account-panel">
       <Brand />
       {children}
@@ -98,7 +115,7 @@ function AuthCard({ children, aside }: { children: ReactNode; aside?: ReactNode 
       <p>أنشئ حسابك أو سجّل الدخول لمتابعة رحلتك التعليمية.</p>
       {aside}
     </aside>
-  </main>
+  </m.main>
 }
 
 type WorkspaceRole = 'student' | 'teacher' | 'administrator'
@@ -148,19 +165,58 @@ function WorkspaceVoiceControl({ emergencyStopVersion }: { emergencyStopVersion:
   const assistive = useAssistiveControl()
   const [expanded, setExpanded] = useState(false)
   const voiceInput = assistive.input('voice')
+  const dictationActive = assistive.state.activeSources.includes('dictation')
   const role = assistive.context.role
   const registerHandler = assistive.registerHandler
+  const dispatchAssistiveAction = assistive.dispatch
+  const landingCommandIntent = role === 'student' ? 'courses' : role === 'teacher' ? 'teacher-courses' : 'admin-course-reviews'
+  const landingActionAvailable = assistive.availableVoiceIntents.includes(landingCommandIntent)
+  const availableVoiceIntentsRef = useRef(assistive.availableVoiceIntents)
+  const navigationSequence = useRef(0)
+  const pageActions = useMemo(() => new VoicePageActionController(createBrowserVoicePageEnvironment()), [])
+
+  useEffect(() => { availableVoiceIntentsRef.current = assistive.availableVoiceIntents }, [assistive.availableVoiceIntents])
 
   useEffect(() => {
-    const unregisterTop = registerHandler(`${role}.scroll-top`, () => {
-      window.scrollTo({ top: 0, behavior: 'auto' })
-      return 'تم الانتقال إلى أعلى الصفحة.'
+    if (!landingActionAvailable) return
+    const homeActionId = role === 'student' ? 'student.open-courses'
+      : role === 'teacher' ? 'teacher.open-courses' : 'administrator.open-course-reviews'
+    const unregister = registerHandler(`${role}.home`, () => dispatchAssistiveAction({
+      actionId: homeActionId,
+      source: 'voice',
+      eventId: `voice-home:${role}:${++navigationSequence.current}`,
+    }).message)
+    return unregister
+  }, [dispatchAssistiveAction, landingActionAvailable, registerHandler, role])
+
+  useEffect(() => {
+    const intents: VoicePageIntent[] = ['scroll-top', 'scroll-bottom', 'scroll-up', 'scroll-down', 'scroll-page-up', 'scroll-page-down', 'start-scroll-up', 'start-scroll-down', 'stop-scroll', 'activate-named-target', 'open-named-target', 'focus-named-field', 'select-named-option', 'type-text', 'clear-focused-field', 'next-control', 'previous-control', 'close-dialog', 'explain-named-target', 'choose-first-target', 'choose-second-target', 'confirm-voice-action', 'start-dictation', 'stop-dictation']
+    const unregisterPageActions = intents.map((intent) => registerHandler(`${role}.page.${intent}`, (payload) => pageActions.execute(intent, typeof payload?.argument === 'string' ? payload.argument : '')))
+    const clearPageState = () => pageActions.stopForNavigation()
+    const onVisibility = () => { if (document.visibilityState === 'hidden') pageActions.stopForNavigation() }
+    window.addEventListener('assistive-page-change', clearPageState)
+    window.addEventListener('assistive-emergency-stop', clearPageState)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      unregisterPageActions.forEach((unregister) => unregister())
+      window.removeEventListener('assistive-page-change', clearPageState)
+      window.removeEventListener('assistive-emergency-stop', clearPageState)
+      document.removeEventListener('visibilitychange', onVisibility)
+      pageActions.dispose()
+    }
+  }, [pageActions, registerHandler, role])
+
+  useEffect(() => {
+    const unregisterHelp = registerHandler(`${role}.help`, () => {
+      setExpanded(true)
+      return 'دليل التحكم الصوتي ظاهر في هذه اللوحة. استخدم «الأوامر المتاحة» لعرض الأوامر الفعالة لدورك.'
     })
-    const unregisterBottom = registerHandler(`${role}.scroll-bottom`, () => {
-      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'auto' })
-      return 'تم الانتقال إلى أسفل الصفحة.'
+    const unregisterCommands = registerHandler(`${role}.available-commands`, () => {
+      const available = new Set(availableVoiceIntentsRef.current)
+      const labels = COMMAND_REGISTRY.filter(({ intent }) => available.has(intent)).map(({ label }) => label)
+      return labels.length ? `الأوامر المتاحة: ${labels.join('، ')}.` : 'لا توجد أوامر صوتية متاحة في هذا القسم حاليًا.'
     })
-    return () => { unregisterTop(); unregisterBottom() }
+    return () => { unregisterCommands(); unregisterHelp() }
   }, [registerHandler, role])
 
   return <section className="assistive-voice-workspace" aria-label="التحكم الصوتي الاختياري">
@@ -170,9 +226,11 @@ function WorkspaceVoiceControl({ emergencyStopVersion }: { emergencyStopVersion:
         {expanded ? 'إخفاء التحكم الصوتي' : 'إعداد التحكم الصوتي'}
       </button>
     </div>
-    {expanded && <div id="workspace-voice-panel" className="assistive-voice-workspace-panel">
+    <div id="workspace-voice-panel" className="assistive-voice-workspace-panel" hidden={!expanded}>
       <VoiceControl
         workspaceMode
+        visible={expanded}
+        inputBlocked={dictationActive}
         availableIntents={assistive.availableVoiceIntents}
         onBack={() => setExpanded(false)}
         onNavigate={() => 'هذا الأمر غير متاح داخل مساحة الحساب.'}
@@ -181,10 +239,11 @@ function WorkspaceVoiceControl({ emergencyStopVersion }: { emergencyStopVersion:
         onCancel={() => 'لا يوجد إجراء معلّق لإلغائه.'}
         onEducationCommand={() => 'هذا الأمر غير متاح داخل مساحة الحساب.'}
         emergencyStopVersion={emergencyStopVersion}
-        onAssistiveIntent={(intent, phrase) => assistive.dispatchVoiceIntent(intent, `workspace:${intent}:${phrase}`, { matchedPhrase: phrase }).message}
+        onAssistiveIntent={(intent, phrase, argument) => assistive.dispatchVoiceIntent(intent, `workspace:${intent}:${phrase}`, { matchedPhrase: phrase, argument })}
+        onNavigationSuccess={() => { pageActions.stopForNavigation(); setExpanded(false) }}
         onInputActiveChange={voiceInput.setActive}
       />
-    </div>}
+    </div>
   </section>
 }
 
@@ -208,17 +267,21 @@ function WorkspaceHeadTracking({ role, expanded, onToggle, emergencyStopVersion,
       </button>
     </div>
     {expanded && <div id="workspace-head-panel" className="assistive-head-workspace-panel">
-      <HeadTrackingControl
-        workspaceMode
-        onClose={onToggle}
-        emergencyStopVersion={emergencyStopVersion}
-        cancelRequest={0}
-        routeKey={role}
-        targetScopeSelector="#app-shell-navigation, #app-shell-workspace"
-        stopHandleRef={stopHandleRef}
-        onActivateTarget={activateTarget}
-        onInputActiveChange={headInput.setActive}
-      />
+      <LazyFeatureBoundary errorFallback={<div role="alert"><p>تعذّر تحميل أداة تتبّع الرأس. يمكنك متابعة استخدام مساحة العمل دونها.</p><button type="button" className="account-button account-button-secondary" onClick={onToggle}>إغلاق اللوحة</button></div>}>
+        <Suspense fallback={<p role="status" aria-live="polite">جارٍ تحميل أداة تتبّع الرأس…</p>}>
+          <HeadTrackingControl
+            workspaceMode
+            onClose={onToggle}
+            emergencyStopVersion={emergencyStopVersion}
+            cancelRequest={0}
+            routeKey={role}
+            targetScopeSelector="#app-shell-navigation, #app-shell-workspace"
+            stopHandleRef={stopHandleRef}
+            onActivateTarget={activateTarget}
+            onInputActiveChange={headInput.setActive}
+          />
+        </Suspense>
+      </LazyFeatureBoundary>
     </div>}
   </section>
 }
@@ -272,13 +335,16 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
   }), [registerHandler, role])
 
   function stopAssistiveInputs() {
+    window.dispatchEvent(new Event('assistive-emergency-stop'))
     headTrackingStopRef.current?.()
     voiceInput.setActive(false)
+    assistive.input('dictation').setActive(false)
     headInput.setActive(false)
     setEmergencyStopVersion((version) => version + 1)
   }
 
   function navigate(item: WorkspaceNavItem, event: MouseEvent<HTMLButtonElement>) {
+    window.dispatchEvent(new Event('assistive-page-change'))
     const source = headActivationRef.current ? 'head' : event.detail === 0 ? 'keyboard' : 'pointer'
     const input = assistive.input(source)
     const destination = role === 'teacher' && item.sectionId && !document.getElementById(item.sectionId)
@@ -301,7 +367,7 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
         key={item.id}
         type="button"
         className="app-shell-navigation-item"
-        aria-current={activeNavigationItem === item.id ? 'location' : undefined}
+        aria-current={activeNavigationItem === item.id ? 'page' : undefined}
         onClick={(event) => navigate(item, event)}
       >{item.label}</button>)}
     </nav>
@@ -315,12 +381,14 @@ function AppShell({ snapshot, role, onSignOut, signOutBusy, children }: {
 
 export default function AuthApp() {
   const hasBackendConfig = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY)
-  const [recoveryPath, setRecoveryPath] = useState(window.location.pathname.replace(/\/$/, '') === '/reset-password')
-  const [panel, setPanel] = useState<AuthPanel>(() => window.location.pathname.replace(/\/$/, '') === '/reset-password' ? 'reset-password' : 'login')
+  const [pathname, setPathname] = useState(() => normalizeAccountPath(window.location.pathname))
+  const [recoveryPath, setRecoveryPath] = useState(isPasswordRecoveryPath(window.location.pathname))
+  const [panel, setPanel] = useState<AuthPanel>(() => isPasswordRecoveryPath(window.location.pathname) ? 'reset-password' : 'login')
   const [session, setSession] = useState<Session | null>(null)
   const [sessionReady, setSessionReady] = useState(!hasBackendConfig)
   const [snapshot, setSnapshot] = useState<AccountSnapshot | null>(null)
   const [snapshotError, setSnapshotError] = useState('')
+  const [routeCheckCompletion, setRouteCheckCompletion] = useState<{ session: Session; pathname: string } | null>(null)
   const [mfaGate, setMfaGate] = useState<MfaGate>('loading')
   const [pendingFactor, setPendingFactor] = useState<Enrollment | null>(null)
   const [notice, setNotice] = useState('')
@@ -339,6 +407,26 @@ export default function AuthApp() {
   const [applicationBusy, setApplicationBusy] = useState(false)
   const currentPanel = recoveryPath && panel !== 'terms' && panel !== 'privacy' ? 'reset-password' : panel
   const previousPanel = useRef(currentPanel)
+  const routeCheckBusy = Boolean(session && !recoveryPath && (routeCheckCompletion?.session !== session || routeCheckCompletion.pathname !== pathname))
+
+  const navigateAccountRoute = useCallback((path: AccountNavigationPath, replace = false) => {
+    if (replace) window.history.replaceState({}, '', path)
+    else window.history.pushState({}, '', path)
+    setPathname(path)
+    if (path === '/reset-password') setRecoveryPath(true)
+  }, [])
+
+  useEffect(() => {
+    const onPopState = () => {
+      const path = normalizeAccountPath(window.location.pathname)
+      setPathname(path)
+      setRecoveryPath(isPasswordRecoveryPath(path))
+      if (isPasswordRecoveryPath(path)) setPanel('reset-password')
+      else if (path === '/') setPanel('login')
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   useEffect(() => {
     if (previousPanel.current === currentPanel) return
@@ -389,11 +477,17 @@ export default function AuthApp() {
   useEffect(() => {
     if (!session || recoveryPath) return
     let active = true
-    authService.getAccountSnapshot().then(async (account) => {
-      if (!active) return
-      setSnapshot(account)
-      if (account.roles.includes('administrator')) {
-        try {
+    const checkedSession = session
+    const checkedPathname = pathname
+    void (async () => {
+      try {
+        const account = await authService.getAccountSnapshot()
+        if (!active) return
+        setSnapshot(account)
+        setSnapshotError('')
+        if (account.profile.disabled_at) {
+          setMfaGate('ready')
+        } else if (account.roles.includes('administrator')) {
           const [assurance, factors] = await Promise.all([authService.getMfaAssurance(), authService.listMfaFactors()]) as [
             { currentLevel: string | null; nextLevel: string | null },
             { totp?: Array<{ id: string; status: string }> },
@@ -404,25 +498,33 @@ export default function AuthApp() {
             const factor = factors.totp.find((candidate) => candidate.status === 'verified')
             setPendingFactor(factor ? { id: factor.id } : null)
             setMfaGate('challenge')
-          }
-          else setMfaGate('enroll')
-        } catch {
-          if (active) setMfaGate('error')
+          } else setMfaGate('enroll')
+        } else {
+          setMfaGate('ready')
         }
-      } else {
-        setMfaGate('ready')
+      } catch (error: unknown) {
+        if (active) {
+          setSnapshotError(errorMessage(error, 'تعذر تحميل بيانات الحساب. أعد المحاولة أو سجّل الخروج.'))
+          setMfaGate('error')
+        }
+      } finally {
+        if (active) setRouteCheckCompletion({ session: checkedSession, pathname: checkedPathname })
       }
-    }).catch((error: unknown) => {
-      if (active) {
-        setSnapshotError(errorMessage(error, 'تعذر تحميل بيانات الحساب. أعد المحاولة أو سجّل الخروج.'))
-        setMfaGate('error')
-      }
-    })
+    })()
     return () => { active = false }
-  }, [session, recoveryPath])
+  }, [pathname, session, recoveryPath])
 
   const latestApplication = useMemo(() => snapshot?.teacherApplications[0] ?? null, [snapshot])
-  const destination = snapshot ? resolveAccountDestination(snapshot.roles, latestApplication?.status, mfaGate === 'ready') : 'access-denied'
+  const destination = snapshot ? resolveAccountRoute(pathname, snapshot.roles, latestApplication?.status, mfaGate === 'ready', Boolean(snapshot.profile.disabled_at)) : 'access-denied'
+
+  useEffect(() => {
+    if (!session || recoveryPath || routeCheckBusy || !snapshot) return
+    if (destination === 'password-recovery') return
+    const canonicalPath = accountRouteForDestination(destination)
+    if (pathname === '/' || destination === 'disabled' || destination === 'access-denied' && pathname !== '/access-denied') {
+      if (pathname !== canonicalPath) window.history.replaceState({}, '', canonicalPath)
+    }
+  }, [destination, pathname, recoveryPath, routeCheckBusy, session, snapshot])
 
   async function refreshSnapshot() {
     const account = await authService.getAccountSnapshot()
@@ -508,7 +610,7 @@ export default function AuthApp() {
       setPasswordUpdated(true)
       setNotice('تم تحديث كلمة المرور. سجّل الدخول مجددًا للمتابعة.')
       await authService.signOut()
-      window.history.replaceState({}, '', '/')
+      navigateAccountRoute('/', true)
       setRecoveryPath(false)
       setPanel('login')
     } catch (error) { setFormError(errorMessage(error, 'تعذر تحديث كلمة المرور. افتح رابط استعادة صالحًا ثم حاول مجددًا.')) }
@@ -516,7 +618,7 @@ export default function AuthApp() {
   }
   async function handleSignOut() {
     setBusy(true); setFormError('')
-    try { await authService.signOut(); setNotice('تم تسجيل الخروج.') }
+    try { await authService.signOut(); navigateAccountRoute('/', true); setNotice('تم تسجيل الخروج.') }
     catch (error) { setFormError(errorMessage(error)) }
     finally { setBusy(false) }
   }
@@ -524,14 +626,13 @@ export default function AuthApp() {
   async function handleTeacherApplication(event: FormEvent<HTMLFormElement>, resubmit = false) {
     event.preventDefault()
     setApplicationBusy(true); setFormError(''); setNotice('')
-    const form = new FormData(event.currentTarget)
-    const subject = String(form.get('subject') ?? '')
-    const qualifications = String(form.get('qualifications') ?? '')
+    const { subject, qualifications } = readTeacherApplicationForm(new FormData(event.currentTarget))
     try {
       if (resubmit) await authService.resubmitTeacherApplication(subject, qualifications)
       else await authService.submitTeacherApplication(subject, qualifications)
       await refreshSnapshot()
-      setNotice('تم إرسال طلب الاعتماد. ستبقى صلاحيات التدريس موقوفة حتى مراجعة الإدارة.')
+      if (!resubmit) navigateAccountRoute('/teacher/pending')
+      else setNotice('تم إرسال طلب الاعتماد. ستبقى صلاحيات التدريس موقوفة حتى مراجعة الإدارة.')
     } catch (error) { setFormError(errorMessage(error, 'تعذر إرسال الطلب. تأكد من تأكيد بريدك الإلكتروني ثم حاول مجددًا.')) }
     finally { setApplicationBusy(false) }
   }
@@ -574,6 +675,8 @@ export default function AuthApp() {
 
   if (!sessionReady) return <div className="account-loading" role="status" aria-live="polite"><Brand /><span className="account-spinner" aria-hidden="true" /> جارٍ التحقق من الجلسة…</div>
 
+  if (session && !recoveryPath && routeCheckBusy) return <div className="account-loading" role="status" aria-live="polite"><Brand /><span className="account-spinner" aria-hidden="true" /> جارٍ التحقق من صلاحيات المسار…</div>
+
   if (session && !recoveryPath && !snapshot && !snapshotError) return <div className="account-loading" role="status" aria-live="polite"><Brand /><span className="account-spinner" aria-hidden="true" /> جارٍ تحميل بيانات الحساب…</div>
 
   if (session && !recoveryPath && !snapshot) return <AuthCard>
@@ -585,9 +688,10 @@ export default function AuthApp() {
   </AuthCard>
 
   if (session && !recoveryPath && snapshot) {
+    if (destination === 'disabled') return <><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><main className="role-scaffold"><p className="account-eyebrow">حالة الحساب</p><h1>الحساب معطّل</h1><Notice kind="error">تم إيقاف الوصول إلى مساحات التعلّم. تواصل مع مسؤول المنصة إذا كنت تعتقد أن هذا خطأ.</Notice><Button className="account-button" type="button" onClick={handleSignOut} busy={busy}>تسجيل الخروج</Button></main></>
     if (snapshot.roles.includes('administrator')) {
       if (mfaGate === 'loading') return <div className="account-loading" role="status" aria-live="polite"><Brand /><span className="account-spinner" aria-hidden="true" /> جارٍ التحقق من مستوى حماية جلسة الإدارة…</div>
-      if (mfaGate === 'error') return <AuthCard><section className="account-card"><h1>تعذر التحقق من المصادقة الإضافية</h1><Notice kind="error">لن نعرض مساحة الإدارة حتى يؤكد الخادم مستوى AAL2.</Notice><Button className="account-button" type="button" onClick={handleSignOut} busy={busy}>تسجيل الخروج</Button></section></AuthCard>
+      if (mfaGate === 'error') return <AuthCard><section className="account-card" aria-labelledby="mfa-error-title"><h1 id="mfa-error-title">تعذر التحقق من المصادقة الإضافية</h1><Notice kind="error">لن نعرض مساحة الإدارة حتى يؤكد الخادم مستوى AAL2.</Notice><Button className="account-button" type="button" onClick={handleSignOut} busy={busy}>تسجيل الخروج</Button></section></AuthCard>
       if (mfaGate === 'challenge' || mfaGate === 'enroll') return <AuthCard>
         <section className="account-card" aria-labelledby="mfa-title">
           <p className="account-eyebrow">حماية حساب الإدارة</p><h1 id="mfa-title">التحقق بخطوتين</h1>
@@ -614,27 +718,23 @@ export default function AuthApp() {
           <Button className="account-button account-button-quiet" type="button" onClick={handleSignOut} busy={busy}>إلغاء وتسجيل الخروج</Button>
         </section>
       </AuthCard>
-      if (mfaGate === 'ready') return <AssistiveControlProvider role="administrator" page="administrator.workspace" actions={ADMIN_ASSISTIVE_ACTIONS}><AppShell snapshot={snapshot} role="administrator" onSignOut={handleSignOut} signOutBusy={busy}><AdminReviewDashboard /></AppShell></AssistiveControlProvider>
+      if (mfaGate === 'ready') return <AssistiveControlProvider role="administrator" page="administrator.workspace" actions={ADMIN_ASSISTIVE_ACTIONS}><AppShell snapshot={snapshot} role="administrator" onSignOut={handleSignOut} signOutBusy={busy}><LazyFeatureBoundary errorFallback={<p role="alert">تعذّر تحميل مساحة الإدارة. أعد تحميل الصفحة أو سجّل الخروج.</p>}><Suspense fallback={<p role="status" aria-live="polite">جارٍ تحميل مساحة الإدارة…</p>}><AdminReviewDashboard /></Suspense></LazyFeatureBoundary></AppShell></AssistiveControlProvider>
     }
 
-    if (destination === 'teacher') return <AssistiveControlProvider role="teacher" page="teacher.workspace" actions={TEACHER_ASSISTIVE_ACTIONS}><AppShell snapshot={snapshot} role="teacher" onSignOut={handleSignOut} signOutBusy={busy}><TeacherDashboard /></AppShell></AssistiveControlProvider>
+    if (destination === 'teacher') return <AssistiveControlProvider role="teacher" page="teacher.workspace" actions={TEACHER_ASSISTIVE_ACTIONS}><AppShell snapshot={snapshot} role="teacher" onSignOut={handleSignOut} signOutBusy={busy}><LazyFeatureBoundary errorFallback={<p role="alert">تعذّر تحميل مساحة المعلم. أعد تحميل الصفحة أو سجّل الخروج.</p>}><Suspense fallback={<p role="status" aria-live="polite">جارٍ تحميل مساحة المعلم…</p>}><TeacherDashboard /></Suspense></LazyFeatureBoundary></AppShell></AssistiveControlProvider>
 
-    if (destination === 'teacher-pending') return <><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><main className="role-scaffold"><p className="account-eyebrow">طلب اعتماد المعلم</p><h1>طلبك قيد المراجعة</h1><p>لا يملك الحساب صلاحيات التدريس حتى تعتمد الإدارة الطلب.</p><dl className="application-summary"><div><dt>التخصص</dt><dd>{latestApplication?.subject_area}</dd></div><div><dt>الحالة</dt><dd>قيد المراجعة</dd></div></dl>{formError && <Notice kind="error">{formError}</Notice>}</main></>
-
-    if (destination === 'teacher-rejected') return <><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><main className="role-scaffold"><p className="account-eyebrow">طلب اعتماد المعلم</p><h1>يمكنك تحديث طلبك</h1><Notice kind="error">لم يُعتمد الطلب السابق. عدّل المعلومات المطلوبة ثم أعد تقديمه للمراجعة. لا تمنح إعادة التقديم صلاحيات تدريس.</Notice>
-      <form className="account-form application-form" onSubmit={(event) => handleTeacherApplication(event, true)}><Field id="resubmit-subject" name="subject" label="مجال التخصص" defaultValue={latestApplication?.subject_area} required minLength={2} maxLength={120} /><div className="account-field"><label htmlFor="resubmit-qualifications">المؤهلات والخبرة</label><textarea id="resubmit-qualifications" name="qualifications" defaultValue={latestApplication?.qualifications ?? ''} required minLength={10} maxLength={8000} rows={5} /></div><Button className="account-button" type="submit" busy={applicationBusy}>إعادة تقديم الطلب</Button></form>
-      {formError && <Notice kind="error">{formError}</Notice>}</main></>
+    if (destination === 'teacher-pending' || destination === 'teacher-rejected') return <><AccountBar snapshot={snapshot} onSignOut={handleSignOut} busy={busy} /><main className="role-scaffold"><p className="account-eyebrow">طلب اعتماد المعلم</p>
+      {latestApplication?.status === 'pending' ? <><h1>طلبك قيد المراجعة</h1><p>لا يملك الحساب صلاحيات التدريس حتى تعتمد الإدارة الطلب.</p><dl className="application-summary"><div><dt>التخصص</dt><dd>{latestApplication.subject_area}</dd></div><div><dt>الحالة</dt><dd>قيد المراجعة</dd></div></dl></>
+          : latestApplication?.status === 'rejected' ? <><h1>يمكنك تحديث طلبك</h1><Notice kind="error">لم يُعتمد الطلب السابق. عدّل المعلومات المطلوبة ثم أعد تقديمه للمراجعة. إعادة التقديم لا تمنح صلاحيات تدريس.</Notice><form id="account-form" className="account-form application-form" onSubmit={(event) => handleTeacherApplication(event, true)}><Field id="resubmit-subject" name="subject" label="مجال التخصص" defaultValue={latestApplication.subject_area} required minLength={2} maxLength={120} /><div className="account-field"><label htmlFor="resubmit-qualifications">المؤهلات والخبرة</label><textarea id="resubmit-qualifications" name="qualifications" defaultValue={latestApplication.qualifications} required minLength={10} maxLength={8000} rows={5} /></div><Button className="account-button" type="submit" busy={applicationBusy}>إعادة تقديم الطلب</Button></form></>
+            : <><h1>يمكنك تقديم طلب اعتماد للتدريس</h1><p>سيظل حسابك بصلاحيات الطالب حتى تراجع الإدارة الطلب. تقديم الطلب لا يمنح صلاحيات التدريس.</p><form id="account-form" className="account-form application-form" onSubmit={(event) => handleTeacherApplication(event)}><Field id="teacher-subject" name="subject" label="مجال التخصص" required minLength={2} maxLength={120} /><div className="account-field"><label htmlFor="qualifications">المؤهلات والخبرة</label><textarea id="qualifications" name="qualifications" required minLength={10} maxLength={8000} rows={5} /></div><Button className="account-button" type="submit" busy={applicationBusy}>إرسال طلب الاعتماد</Button></form></>}
+      {snapshot.roles.includes('student') && <a className="account-button account-button-secondary" href="/student">العودة إلى مساحة الطالب</a>}{notice && <Notice kind="success">{notice}</Notice>}{formError && <Notice kind="error">{formError}</Notice>}</main></>
 
     if (destination === 'student') return <AssistiveControlProvider role="student" page="student.workspace" actions={STUDENT_ASSISTIVE_ACTIONS}><AppShell snapshot={snapshot} role="student" onSignOut={handleSignOut} signOutBusy={busy}><div className="student-auth-workspace">
-      <main className="student-courses-main"><StudentCoursesScreen /></main>
+      <m.main {...dsPageEntranceProps} className="student-courses-main"><LazyFeatureBoundary errorFallback={<p role="alert">تعذّر تحميل مساحة الطالب. أعد تحميل الصفحة أو سجّل الخروج.</p>}><Suspense fallback={<p role="status" aria-live="polite">جارٍ تحميل مساحة الطالب…</p>}><StudentCoursesScreen /></Suspense></LazyFeatureBoundary></m.main>
       <section className="student-account-actions" aria-labelledby="teacher-application-title">
-        <h2 id="teacher-application-title">هل ترغب في التدريس؟</h2>
-        {latestApplication?.status === 'pending' ? <p>لديك طلب اعتماد قيد المراجعة.</p> : latestApplication?.status === 'rejected' ? <p>طلبك السابق مرفوض ويمكنك إعادة تقديمه بعد تسجيل الخروج ثم الدخول مجددًا لعرض تفاصيل المراجعة.</p> : <form className="account-form application-form" onSubmit={(event) => handleTeacherApplication(event)}>
-          <Field id="teacher-subject" name="subject" label="مجال التخصص" required minLength={2} maxLength={120} />
-          <div className="account-field"><label htmlFor="teacher-qualifications">المؤهلات والخبرة</label><textarea id="teacher-qualifications" name="qualifications" required minLength={10} maxLength={8000} rows={5} /></div>
-          <p>سيبقى حسابك بصلاحيات الطالب حتى تعتمد الإدارة الطلب.</p><Button className="account-button" type="submit" busy={applicationBusy}>إرسال طلب الاعتماد</Button>
-        </form>}
-        {notice && <Notice kind="success">{notice}</Notice>}{formError && <Notice kind="error">{formError}</Notice>}
+        <h2 id="teacher-application-title">طلبات اعتماد التدريس</h2>
+        <p>{latestApplication?.status === 'pending' ? 'طلبك قيد المراجعة.' : latestApplication?.status === 'rejected' ? 'يمكنك مراجعة الطلب وإعادة تقديمه.' : 'قدّم طلب اعتماد منفصلًا عن مساحة الطالب.'}</p>
+        <a className="account-button account-button-secondary" href="/teacher/pending">{latestApplication ? 'متابعة طلب الاعتماد' : 'طلب اعتماد للتدريس'}</a>
       </section>
     </div></AppShell></AssistiveControlProvider>
 
@@ -674,12 +774,12 @@ export default function AuthApp() {
     </section>
     : currentPanel === 'reset-password' ? <section className="account-card" aria-labelledby="reset-title">
       <p className="account-eyebrow">استعادة الحساب</p><h1 id="reset-title">تعيين كلمة مرور جديدة</h1>
-      {passwordUpdated ? <><Notice kind="success">{notice || 'تم تحديث كلمة المرور.'}</Notice><Button className="account-button" type="button" onClick={() => { window.history.replaceState({}, '', '/')
+      {passwordUpdated ? <><Notice kind="success">{notice || 'تم تحديث كلمة المرور.'}</Notice><Button className="account-button" type="button" onClick={() => { navigateAccountRoute('/', true)
       setRecoveryPath(false); openPanel('login') }}>العودة إلى تسجيل الدخول</Button></> : <>
         <p>افتح هذه الصفحة من رابط الاستعادة الذي وصلك بالبريد. إذا انتهت صلاحية الرابط، اطلب رابطًا جديدًا.</p>
         <form className="account-form" onSubmit={handlePasswordUpdate}><Field id="reset-password" name="password" label="كلمة المرور الجديدة" type="password" autoComplete="new-password" minLength={8} required autoFocus /><Field id="reset-confirm" name="confirmPassword" label="تأكيد كلمة المرور الجديدة" type="password" autoComplete="new-password" minLength={8} required error={resetConfirmError} />{formError && <Notice kind="error">{formError}</Notice>}<Button className="account-button" type="submit" busy={busy}>حفظ كلمة المرور</Button></form>
       </>}
-      <p className="account-switch"><button type="button" className="account-inline-link" onClick={() => { window.history.replaceState({}, '', '/')
+      <p className="account-switch"><button type="button" className="account-inline-link" onClick={() => { navigateAccountRoute('/', true)
       setRecoveryPath(false); openPanel('login') }}>العودة إلى تسجيل الدخول</button></p>
     </section>
     : <section className="account-card" aria-labelledby="login-title">

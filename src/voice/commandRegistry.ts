@@ -3,6 +3,9 @@ export type CommandIntent = 'home' | 'courses' | 'schedule' | 'progress' | 'cont
   | 'open-invitations' | 'scroll-top' | 'scroll-bottom' | 'teacher-courses' | 'teacher-content' | 'teacher-assessments' | 'teacher-classes' | 'admin-user-management' | 'admin-teacher-applications' | 'admin-course-reviews' | 'open-course-by-name' | 'open-lesson-by-name'
   | 'open-first-course' | 'open-second-course' | 'open-third-course' | 'back-to-courses' | 'open-first-lesson' | 'next-lesson' | 'previous-lesson'
   | 'request-finish-lesson' | 'confirm-finish-lesson' | 'open-exams' | 'next-question' | 'previous-question' | 'answer-first' | 'answer-second' | 'answer-third' | 'request-submit-exam' | 'confirm-submit-exam'
+  | 'scroll-up' | 'scroll-down' | 'scroll-page-up' | 'scroll-page-down' | 'start-scroll-up' | 'start-scroll-down' | 'stop-scroll'
+  | 'activate-named-target' | 'open-named-target' | 'focus-named-field' | 'select-named-option' | 'type-text' | 'clear-focused-field' | 'start-dictation' | 'stop-dictation'
+  | 'next-control' | 'previous-control' | 'close-dialog' | 'explain-named-target' | 'choose-first-target' | 'choose-second-target' | 'confirm-voice-action'
 
 /** Curated command catalog. Definitions stay separate from speech and app side effects. */
 export const COMMAND_REGISTRY: ReadonlyArray<{
@@ -25,6 +28,28 @@ export const COMMAND_REGISTRY: ReadonlyArray<{
   { intent: 'open-invitations', label: 'دعوات الصفوف', action: 'navigate', phrases: ['افتح الدعوات', 'افتح دعوات الصفوف', 'وريني الدعوات'] },
   { intent: 'scroll-top', label: 'أعلى الصفحة', action: 'navigate', phrases: ['انتقل إلى أعلى الصفحة', 'روح لأعلى الصفحة', 'اذهب إلى أعلى الصفحة'] },
   { intent: 'scroll-bottom', label: 'أسفل الصفحة', action: 'navigate', phrases: ['انتقل إلى أسفل الصفحة', 'روح لأسفل الصفحة', 'اذهب إلى أسفل الصفحة'] },
+  { intent: 'scroll-up', label: 'اطلع شوية', action: 'education', phrases: ['اطلع شوية', 'اطلع قليلًا', 'مرر لأعلى شوي'] },
+  { intent: 'scroll-down', label: 'انزل شوية', action: 'education', phrases: ['انزل شوية', 'انزل تحت', 'مرر لأسفل شوي'] },
+  { intent: 'scroll-page-up', label: 'اطلع كثير', action: 'education', phrases: ['اطلع كثير', 'اطلع لفوق كثير', 'اطلع لأول الصفحة'] },
+  { intent: 'scroll-page-down', label: 'انزل كثير', action: 'education', phrases: ['انزل كثير', 'انزل لآخر الصفحة', 'انزل لآخر'] },
+  { intent: 'start-scroll-up', label: 'ابدأ التمرير لأعلى', action: 'education', phrases: ['ابدأ التمرير لأعلى', 'ابدأ التمرير لفوق'] },
+  { intent: 'start-scroll-down', label: 'ابدأ التمرير لأسفل', action: 'education', phrases: ['ابدأ التمرير لأسفل', 'ابدأ التمرير لتحت'] },
+  { intent: 'stop-scroll', label: 'توقف عن التمرير', action: 'education', phrases: ['توقف عن التمرير', 'أوقف التمرير', 'وقف التمرير'] },
+  { intent: 'start-dictation', label: 'بدء الإملاء الصوتي', action: 'education', phrases: ['ابدأ الإملاء', 'ابدأ الإملاء الصوتي', 'إملاء الإجابة صوتيًا'] },
+  { intent: 'stop-dictation', label: 'إيقاف الإملاء الصوتي', action: 'education', phrases: ['أوقف الإملاء', 'وقف الإملاء', 'توقف عن الإملاء'] },
+  { intent: 'activate-named-target', label: 'اضغط على عنصر بالاسم', action: 'education', prefix: true, phrases: ['اضغط على', 'اضغط'] },
+  { intent: 'open-named-target', label: 'افتح عنصر بالاسم', action: 'education', prefix: true, phrases: ['افتح العنصر', 'افتح القسم'] },
+  { intent: 'focus-named-field', label: 'انتقل إلى خانة بالاسم', action: 'education', prefix: true, phrases: ['انتقل إلى خانة', 'ركز على خانة', 'روح لخانة'] },
+  { intent: 'select-named-option', label: 'اختر عنصر بالاسم', action: 'education', prefix: true, phrases: ['اختر', 'اختار', 'حدد'] },
+  { intent: 'type-text', label: 'اكتب النص في الخانة الحالية', action: 'education', prefix: true, phrases: ['اكتب', 'أملِ', 'سجل النص'] },
+  { intent: 'clear-focused-field', label: 'امسح الخانة الحالية', action: 'education', phrases: ['امسح الخانة', 'امسح النص', 'امسح'] },
+  { intent: 'next-control', label: 'انتقل إلى العنصر التالي', action: 'education', phrases: ['اضغط التالي', 'انتقل للتالي', 'العنصر التالي'] },
+  { intent: 'previous-control', label: 'انتقل إلى العنصر السابق', action: 'education', phrases: ['اضغط السابق', 'انتقل للسابق', 'العنصر السابق'] },
+  { intent: 'close-dialog', label: 'أغلق النافذة', action: 'education', phrases: ['اقفل النافذة', 'أغلق النافذة', 'اقفل المودال'] },
+  { intent: 'explain-named-target', label: 'اشرح عنصر بالاسم', action: 'education', prefix: true, phrases: ['ما وصف', 'اشرح'] },
+  { intent: 'choose-first-target', label: 'اختر العنصر الأول', action: 'education', phrases: ['اختر الأول', 'اختار الأول'] },
+  { intent: 'choose-second-target', label: 'اختر العنصر الثاني', action: 'education', phrases: ['اختر الثاني', 'اختار الثاني'] },
+  { intent: 'confirm-voice-action', label: 'أكد الإجراء الصوتي', action: 'education', phrases: ['أكد الإجراء', 'أكد'] },
   { intent: 'teacher-courses', label: 'مقررات المعلم', action: 'navigate', phrases: ['افتح مقررات المعلم', 'افتح كورساتي كمعلم', 'افتح قسم المقررات'] },
   { intent: 'teacher-content', label: 'محتوى المقرر', action: 'navigate', phrases: ['افتح محتوى المقرر', 'افتح محتوى الكورس'] },
   { intent: 'teacher-assessments', label: 'تقييمات المعلم', action: 'navigate', phrases: ['افتح تقييمات المعلم', 'افتح تقييمات المقرر', 'افتح اختبارات المقرر'] },

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { m } from 'motion/react'
+import { dsStaggerContainerProps, dsStaggerItemVariants } from '../components/ui/motionPresets'
 import { StudentCoursesError, joinClassByCode, loadStudentCourseProgress, loadStudentCourses, loadStudentInvitations, respondToClassInvitation, type StudentClassInvitation, type StudentCourse, type StudentCourseProgress } from '../data/studentCoursesProvider'
 import StudentCourseLessonsScreen from './StudentCourseLessonsScreen'
 import StudentAssessmentsScreen from './StudentAssessmentsScreen'
 import { useAssistiveControl } from '../assistive/AssistiveControlProvider'
 import type { AssistiveInputSource } from '../assistive/assistiveControl'
 import { extractNamedVoiceTarget, matchUniqueTitle } from '../assistive/voiceTargetMatching'
-import '../App.css'
+import { itemAtPosition } from './studentVoiceActions'
 import './StudentExperience.css'
 
 type LoadState =
@@ -16,6 +18,7 @@ type LoadState =
   | { status: 'access-denied' }
 
 export default function StudentCoursesScreen() {
+  const [hasAnimatedCourseList, setHasAnimatedCourseList] = useState(false)
   const assistive = useAssistiveControl()
   const registerAssistiveHandler = assistive.registerHandler
   const dispatchAssistiveAction = assistive.dispatch
@@ -28,6 +31,7 @@ export default function StudentCoursesScreen() {
   const [destination, setDestination] = useState<'courses' | 'assessments' | 'classes'>('courses')
   const [courseProgress, setCourseProgress] = useState<Record<string, StudentCourseProgress>>({})
   const [progressStatus, setProgressStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [progressFocusRequest, setProgressFocusRequest] = useState(0)
   const [invitations, setInvitations] = useState<StudentClassInvitation[]>([])
   const [joinCode, setJoinCode] = useState('')
   const [classMessage, setClassMessage] = useState('')
@@ -66,6 +70,12 @@ export default function StudentCoursesScreen() {
       setDestination('assessments')
       return 'تم فتح قائمة التقييمات المنشورة.'
     })
+    const unregisterBackToCourses = registerAssistiveHandler('student.back-to-courses', () => {
+      setSelectedCourse(null)
+      setInitialLessonId(null)
+      setDestination('courses')
+      return 'تمت العودة إلى قائمة المقررات.'
+    })
     const unregisterBack = registerAssistiveHandler('student.back-section', () => {
       if (selectedCourseRef.current) {
         setSelectedCourse(null)
@@ -78,7 +88,7 @@ export default function StudentCoursesScreen() {
       }
       return 'أنت في صفحة مقرراتي.'
     })
-    return () => { unregisterBack(); unregisterAssessments(); unregisterClasses(); unregisterCourses() }
+    return () => { unregisterBack(); unregisterBackToCourses(); unregisterAssessments(); unregisterClasses(); unregisterCourses() }
   }, [registerAssistiveHandler])
 
   useEffect(() => {
@@ -170,6 +180,43 @@ export default function StudentCoursesScreen() {
     : [], [courseProgress, search, state])
   useEffect(() => { displayedCoursesRef.current = displayedCourses }, [displayedCourses])
 
+  useEffect(() => {
+    if (destination !== 'courses' || selectedCourse || state.status !== 'success') return
+    const registrations: Array<() => void> = []
+    ;([1, 2, 3] as const).forEach((position) => {
+      if (displayedCourses.length < position) return
+      const actionId = `student.open-${['first', 'second', 'third'][position - 1]}-course`
+      registrations.push(registerAssistiveHandler(actionId, () => {
+        const course = itemAtPosition(displayedCoursesRef.current, position)
+        if (!course) return 'لا توجد مقررات كافية ظاهرة لهذا الأمر.'
+        setInitialLessonId(null)
+        setSelectedCourse(course)
+        return `تم فتح المقرر ${course.title}.`
+      }))
+    })
+    return () => registrations.reverse().forEach((unregister) => unregister())
+  }, [destination, displayedCourses.length, registerAssistiveHandler, selectedCourse, state.status])
+
+  useEffect(() => {
+    if (state.status !== 'success' || state.courses.length === 0) return
+    return registerAssistiveHandler('student.open-progress', () => {
+      setSelectedCourse(null)
+      setDestination('courses')
+      setSearch('')
+      setProgressFocusRequest((request) => request + 1)
+      return 'تم فتح ملخص تقدم المقررات المتاحة.'
+    })
+  }, [registerAssistiveHandler, state])
+
+  useEffect(() => {
+    if (progressFocusRequest === 0 || destination !== 'courses' || selectedCourse || state.status !== 'success') return
+    const summary = document.querySelector<HTMLElement>('[data-student-progress-summary]')
+    if (summary) {
+      summary.focus({ preventScroll: true })
+      summary.scrollIntoView({ block: 'center' })
+    }
+  }, [destination, progressFocusRequest, selectedCourse, state])
+
   if (selectedCourse) return <StudentCourseLessonsScreen key={selectedCourse.id} course={selectedCourse} initialLessonId={initialLessonId} onBack={handleStudentBack} />
   if (destination === 'assessments') return <StudentAssessmentsScreen onBack={handleAssessmentsBack} />
 
@@ -213,8 +260,8 @@ export default function StudentCoursesScreen() {
       <label className="student-course-search">البحث في مقرراتك<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="اسم المقرر أو وصفه" /></label>
       {progressStatus === 'loading' && <p role="status">جارٍ تحميل تقدم المقررات…</p>}
       {progressStatus === 'error' && <div className="education-load-error" role="alert"><p>تعذر تحميل تقدم المقررات.</p><button type="button" className="destination-action" onClick={() => setProgressRetry((value) => value + 1)}>إعادة المحاولة</button></div>}
-      {displayedCourses.length ? <div className="destination-course-grid" aria-live="polite">
-        {displayedCourses.map((course) => <article className="destination-course" key={course.id}>
+      {displayedCourses.length ? <m.div {...dsStaggerContainerProps} initial={hasAnimatedCourseList ? false : 'hidden'} onAnimationStart={() => setHasAnimatedCourseList(true)} className="destination-course-grid" aria-live="polite">
+        {displayedCourses.map((course, index) => <m.article custom={index} variants={dsStaggerItemVariants} className="destination-course" key={course.id}>
           <div className="destination-course-heading">
             <span className="course-subject-icon" aria-hidden="true">{course.iconKey ?? '◇'}</span>
             <div><h2>{course.title}</h2><p>{course.description}</p></div>
@@ -223,7 +270,7 @@ export default function StudentCoursesScreen() {
           {(() => {
             const progress = courseProgress[course.id]
             const percent = progress?.percent ?? 0
-            return <div className="student-course-progress" aria-label={`تقدم ${course.title}`}>
+            return <div className="student-course-progress" aria-label={`تقدم ${course.title}`} data-student-progress-summary tabIndex={-1}>
               <span>{progressStatus === 'ready' ? `${progress?.completedLessons ?? 0} من ${progress?.totalLessons ?? 0} دروس مكتملة · ${percent}٪` : 'ملخص تقدم المقرر'}</span>
               <progress max={100} value={percent} aria-label={`نسبة التقدم في ${course.title}: ${percent} بالمئة`} />
               {progress?.nextLessonTitle && <span>الدرس غير المكتمل التالي: {progress.nextLessonTitle}</span>}
@@ -234,8 +281,8 @@ export default function StudentCoursesScreen() {
             setInitialLessonId(nextLessonId)
             setSelectedCourse(course)
           }}>{courseProgress[course.id]?.nextLessonId ? 'متابعة الدرس' : 'فتح المقرر'}</button>
-        </article>)}
-      </div> : <p className="education-empty" role="status">لا توجد مقررات تطابق البحث.</p>}
+        </m.article>)}
+      </m.div> : <p className="education-empty" role="status">لا توجد مقررات تطابق البحث.</p>}
     </>}
   </section>
 }

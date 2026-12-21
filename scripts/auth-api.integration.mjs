@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { randomBytes, createHmac } from 'node:crypto'
+import { assertDisposableLocalServiceUrl, getDisposableEnvironmentOptions } from './disposableSupabaseTestEnv.mjs'
 
+const disposableOptions = getDisposableEnvironmentOptions(process.env)
 const baseUrl = process.env.SUPABASE_URL
 const anonKey = process.env.SUPABASE_ANON_KEY
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-const mailpitUrl = process.env.MAILPIT_URL ?? 'http://127.0.0.1:54324'
+const mailpitUrl = process.env.MAILPIT_URL ?? `http://127.0.0.1:${disposableOptions.ports.inbucket}`
 assert.ok(baseUrl && anonKey && serviceKey, 'Set local Supabase URL, anon key, and service role key in the invoking process')
-assert.ok(['127.0.0.1', 'localhost', '::1'].includes(new URL(baseUrl).hostname), 'Auth integration tests only run against local Supabase')
-assert.ok(['127.0.0.1', 'localhost', '::1'].includes(new URL(mailpitUrl).hostname), 'Auth integration tests only read local Mailpit')
+assertDisposableLocalServiceUrl(baseUrl, disposableOptions.ports.api, 'Auth API URL')
+assertDisposableLocalServiceUrl(mailpitUrl, disposableOptions.ports.inbucket, 'Auth Mailpit URL')
 
 const users = []
 const mailAddresses = new Set()
@@ -66,7 +68,7 @@ async function waitForMessage(email) {
 
 function findActionLink(detail, type) {
   const source = `${detail.HTML ?? ''}\n${detail.Text ?? ''}`.replaceAll('&amp;', '&').replaceAll('&#x3D;', '=')
-  const links = [...source.matchAll(/href=["']([^"']+)["']/gi)].map((match) => match[1])
+  const links = [...source.matchAll(/href=(["'])([^"']+)\1/gi)].map((match) => match[2])
   const link = links.find((candidate) => candidate.includes('/auth/v1/verify') && candidate.includes(`type=${type}`))
     ?? source.match(new RegExp(`https?:[^\\s"'<>]*auth/v1/verify[^\\s"'<>]*type=${type}[^\\s"'<>]*`, 'i'))?.[0]
   assert.ok(link, `Mailpit email contains a ${type} confirmation link`)

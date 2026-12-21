@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { completeStudentLesson, loadStudentCourseLessons, StudentLessonsError, type StudentCourseLearning, type StudentLesson } from '../data/studentLessonsProvider'
 import type { StudentCourse } from '../data/studentCoursesProvider'
 import { useAssistiveControl } from '../assistive/AssistiveControlProvider'
 import type { AssistiveInputSource } from '../assistive/assistiveControl'
 import { extractNamedVoiceTarget, matchUniqueTitle } from '../assistive/voiceTargetMatching'
-import '../App.css'
+import { adjacentItem, itemAtPosition } from './studentVoiceActions'
 
 type LoadState = { status: 'loading' } | { status: 'error' } | { status: 'access-denied' } | { status: 'success' | 'empty'; data: StudentCourseLearning }
 
@@ -76,7 +76,7 @@ export default function StudentCourseLessonsScreen({ course, onBack, initialLess
     setRetry((value) => value + 1)
   }
 
-  async function confirmCompletion(lesson: StudentLesson) {
+  const confirmCompletion = useCallback(async (lesson: StudentLesson) => {
     if (lesson.completed || completingLessonId) return
     setCompletingLessonId(lesson.id)
     setCompletionMessage('')
@@ -97,7 +97,52 @@ export default function StudentCourseLessonsScreen({ course, onBack, initialLess
     } finally {
       setCompletingLessonId(null)
     }
-  }
+  }, [course, completingLessonId])
+
+  useEffect(() => {
+    if (state.status !== 'success' && state.status !== 'empty') return
+    const registrations: Array<() => void> = []
+    const register = (actionId: string, handler: () => string) => registrations.push(registerAssistiveHandler(actionId, handler))
+    if (!selectedLessonId && lessons.length > 0) register('student.open-first-lesson', () => {
+      const lesson = itemAtPosition(lessons, 1)
+      if (!lesson) return 'لا توجد دروس منشورة في هذا المقرر.'
+      setSelectedLessonId(lesson.id)
+      setConfirmLessonId(null)
+      setCompletionMessage('')
+      return `تم فتح الدرس ${lesson.title}.`
+    })
+    if (selectedLesson) {
+      const previous = adjacentItem(lessons, selectedLesson.id, -1)
+      const next = adjacentItem(lessons, selectedLesson.id, 1)
+      if (previous) register('student.previous-lesson', () => {
+        setSelectedLessonId(previous.id)
+        setConfirmLessonId(null)
+        setCompletionMessage('')
+        return `تم فتح الدرس السابق: ${previous.title}.`
+      })
+      if (next) register('student.next-lesson', () => {
+        setSelectedLessonId(next.id)
+        setConfirmLessonId(null)
+        setCompletionMessage('')
+        return `تم فتح الدرس التالي: ${next.title}.`
+      })
+      if (!selectedLesson.completed && completingLessonId !== selectedLesson.id && confirmLessonId !== selectedLesson.id) register('student.request-finish-lesson', () => {
+        setConfirmLessonId(selectedLesson.id)
+        return 'ظهر تأكيد إنهاء الدرس. قل «أكد إنهاء الدرس» للحفظ أو «إلغاء» للإلغاء.'
+      })
+      if (confirmLessonId === selectedLesson.id && completingLessonId !== selectedLesson.id) {
+        register('student.confirm-finish-lesson', () => {
+          void confirmCompletion(selectedLesson)
+          return 'جارٍ حفظ إكمال الدرس.'
+        })
+        register('student.cancel-submit-exam', () => {
+          setConfirmLessonId(null)
+          return 'أُلغي تأكيد إنهاء الدرس.'
+        })
+      }
+    }
+    return () => registrations.reverse().forEach((unregister) => unregister())
+  }, [completingLessonId, confirmCompletion, confirmLessonId, lessons, registerAssistiveHandler, selectedLesson, selectedLessonId, state.status])
 
   return <section className="destination-page education-page student-learning-page" aria-labelledby="student-learning-title" aria-busy={state.status === 'loading'}>
     <button type="button" className="education-back" onClick={selectedLesson ? () => { setSelectedLessonId(null); setConfirmLessonId(null) } : (event) => onBack(event.detail === 0 ? 'keyboard' : 'pointer')}>

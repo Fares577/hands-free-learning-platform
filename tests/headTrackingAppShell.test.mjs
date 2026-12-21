@@ -7,6 +7,8 @@ const trackerSource = await readFile(new URL('../src/HeadTrackingTester.tsx', im
 
 test('authenticated head tracking is opt-in and activates through the head adapter', () => {
   assert.match(authSource, /const \[headTrackingExpanded, setHeadTrackingExpanded\] = useState\(false\)/)
+  assert.match(authSource, /<LazyFeatureBoundary errorFallback=\{<div role="alert">[\s\S]*?إغلاق اللوحة[\s\S]*?<Suspense fallback=\{<p role="status" aria-live="polite">جارٍ تحميل أداة تتبّع الرأس/)
+  assert.match(authSource, /<HeadTrackingControl[\s\S]*?workspaceMode[\s\S]*?targetScopeSelector="#app-shell-navigation, #app-shell-workspace"/)
   assert.match(authSource, /targetScopeSelector="#app-shell-navigation, #app-shell-workspace"/)
   assert.match(authSource, /headInput\.invoke\(`\$\{role\}\.activate-visible-target`, eventId, \{ target \}\)/)
   assert.match(trackerSource, /onClick=\{startCamera\} disabled=\{cameraStatus === 'requesting' \|\| cameraStatus === 'active'\}/)

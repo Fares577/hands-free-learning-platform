@@ -312,9 +312,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--focus-ring); ou
 .explicit-demo-mode .destination-page :where(button, a) { min-height: var(--target-min); }
 .explicit-demo-mode .destination-page :where(button:disabled, input:disabled, select:disabled, textarea:disabled) { cursor: not-allowed; opacity: .72; }
 .explicit-demo-mode .exam-review { overflow-wrap: anywhere; }
-.explicit-demo-mode .main-content:has(> .voice-page) > [data-page],
+.explicit-demo-mode .main-content:has(> .voice-page:not([hidden])) > [data-page],
 .explicit-demo-mode .main-content:has(> .head-tracking-page) > [data-page] { display: none; }
-.explicit-demo-mode .app-shell:has(.voice-page) .sidebar .nav-item[aria-current="page"],
+.explicit-demo-mode .app-shell:has(.voice-page:not([hidden])) .sidebar .nav-item[aria-current="page"],
 .explicit-demo-mode .app-shell:has(.head-tracking-page) .sidebar .nav-item[aria-current="page"] {
   color: var(--text-secondary);
   background: transparent;
@@ -331,6 +331,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--focus-ring); ou
   .explicit-demo-mode .week-switcher { flex-wrap: wrap; }
   .explicit-demo-mode .week-switcher > * { min-width: 0; }
 }
+
 @media (max-width: 340px) {
   .explicit-demo-mode .progress-metrics { grid-template-columns: minmax(0, 1fr); }
   .explicit-demo-mode .destination-page { padding: 14px; }
@@ -463,4 +464,17 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--focus-ring); ou
   .explicit-demo-mode .lesson-actions, .explicit-demo-mode .exam-navigation { display: grid; grid-template-columns: minmax(0, 1fr); }
   .explicit-demo-mode .lesson-actions > *, .explicit-demo-mode .exam-navigation > * { width: 100%; }
   .explicit-demo-mode .page-footer { flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-xs); }
+}
+
+/* Phase 1.2: keep every enabled demo control large enough for touch input. */
+#root .explicit-demo-mode :where(button):not(:disabled) {
+  min-width: 48px;
+  min-height: 48px;
+}
+
+.explicit-demo-mode .demo-mode-banner a {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  vertical-align: middle;
 }

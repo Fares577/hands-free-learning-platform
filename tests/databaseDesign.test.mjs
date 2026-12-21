@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const migration = readFileSync(new URL('../supabase/migrations/20261109000000_initial_learning_schema.sql', import.meta.url), 'utf8')
+const roleGuardMigration = readFileSync(new URL('../supabase/migrations/20261113000000_role_portal_guards.sql', import.meta.url), 'utf8')
 const assessmentFreezeMigration = readFileSync(new URL('../supabase/migrations/20261112000000_freeze_assessments_on_submitted_courses.sql', import.meta.url), 'utf8')
 const seed = readFileSync(new URL('../supabase/seed.sql', import.meta.url), 'utf8')
 const provider = readFileSync(new URL('../src/data/educationProvider.ts', import.meta.url), 'utf8')
@@ -21,6 +22,12 @@ test('all exposed application tables enable RLS and are denied anonymous grants'
   const appTables = ['profiles', 'user_roles', 'teacher_applications', 'classes', 'class_join_codes', 'class_enrollments', 'class_invitations', 'courses', 'course_versions', 'content_reviews', 'class_courses', 'course_modules', 'lessons', 'lesson_contents', 'lesson_attachments', 'assessments', 'assessment_versions', 'assessment_questions', 'assessment_options', 'assessment_attempts', 'assessment_answers', 'student_progress', 'lesson_completions', 'student_activity_logs', 'audit_logs']
   for (const table of appTables) assert.match(migration, new RegExp(`alter table public\\.${table} enable row level security`), `${table} has RLS`)
   assert.match(migration, /from anon,authenticated;/)
+})
+
+test('disabled profiles are visible only through their own status marker and cannot retain admin authority', () => {
+  assert.match(roleGuardMigration, /grant select\(disabled_at\) on public\.profiles to authenticated/i)
+  assert.match(roleGuardMigration, /create or replace function private\.is_admin\(\)[\s\S]*?private\.is_verified_user\(\)[\s\S]*?current_user_has_role\('administrator'::public\.app_role\)[\s\S]*?aal2/i)
+  assert.match(rlsBehavior, /update public\.profiles set disabled_at=now\(\)[\s\S]*?not private\.is_admin\(\)[\s\S]*?Disabled administrator RPC is rejected/i)
 })
 
 test('answer keys stay private and feedback is gated on a submitted owned attempt', () => {
@@ -179,7 +186,7 @@ test('class-scoped assessments must be attached to a class the creator manages',
 
 test('pgTAP plans match their assertions and behavior fixtures roll back', () => {
   for (const sql of [schemaContract, seedContract, rlsBehavior]) {
-    const plan = Number(sql.match(/select plan\((\d+)\)/i)?.[1])
+  const plan = Number(sql.match(/select plan\((\d+)\)/i)?.[1])
     const assertions = (sql.match(/^(?:select\b|with\b.*?\bselect)\s+(?:has_table|has_column|has_index|has_function|ok|is|isnt|throws_ok|lives_ok|results_eq|cmp_ok)\(/gim) ?? []).length
     assert.ok(plan > 0, 'pgTAP plan is declared')
     assert.equal(plan, assertions, 'pgTAP plan equals declared assertion calls')

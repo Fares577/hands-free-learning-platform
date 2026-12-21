@@ -12,6 +12,15 @@ type BrowserDiagnostics = {
 
 const diagnosticsByPage = new WeakMap<Page, BrowserDiagnostics>()
 
+test.beforeEach(async ({ page }) => {
+  // The app imports its Arabic font from Google Fonts. Keep browser tests local and
+  // deterministic when that external font service is unreachable; font metrics are
+  // not part of these route and interaction assertions.
+  await page.route(/https?:\/\/fonts\.(?:googleapis|gstatic)\.com\//, (route) =>
+    route.fulfill({ status: 200, contentType: 'text/css', body: '' }),
+  )
+})
+
 function watchBrowser(page: Page): BrowserDiagnostics {
   const diagnostics: BrowserDiagnostics = {
     pageErrors: [], consoleErrors: [], failedRequests: [], badLocalResponses: [], scriptRequests: [], scriptBodies: [], navigations: [],
@@ -143,6 +152,7 @@ test('demo navigation is keyboard operable and visible controls have accessible 
 
 test('assistive controls disclose voice privacy and announce head tracking state without dwell chatter', async ({ page }) => {
   watchBrowser(page)
+  await page.route(/fonts\.googleapis\.com|fonts\.gstatic\.com/, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
   await page.goto('/demo.html')
 
   await page.getByRole('button', { name: 'اختبار تتبّع الرأس' }).click()
@@ -203,6 +213,7 @@ test('speech recognition starts only after the user presses enable and stops whe
     Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: MockSpeechRecognition })
   })
   watchBrowser(page)
+  await page.route(/fonts\.googleapis\.com|fonts\.gstatic\.com/, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
   await page.goto('/demo.html')
   await page.getByRole('button', { name: 'اختبار التحكم الصوتي' }).click()
   await expect(page.getByRole('button', { name: 'تفعيل التحكم الصوتي' })).toBeEnabled()
@@ -212,7 +223,97 @@ test('speech recognition starts only after the user presses enable and stops whe
   await expect.poll(() => page.evaluate(() => (window as Window & { __speechStarts?: number }).__speechStarts)).toBe(1)
   await page.getByRole('button', { name: 'إغلاق اختبار التحكم الصوتي' }).click()
   expect(await page.evaluate(() => (window as Window & { __speechStops?: number }).__speechStops)).toBe(1)
-  expect(await page.evaluate(() => (window as Window & { __speechAborts?: number }).__speechAborts)).toBe(1)
+  expect(await page.evaluate(() => (window as Window & { __speechAborts?: number }).__speechAborts)).toBe(0)
+})
+
+test('successful voice navigation hides the panel, preserves live recognition, and allows reopening', async ({ page }, testInfo) => {
+  testInfo.setTimeout(60_000)
+  await page.addInitScript(() => {
+    const browser = window as Window & {
+      __speechStarts?: number
+      __speechStops?: number
+      __speechAborts?: number
+      __speechActive?: boolean
+      __emitSpeech?: (transcript: string) => void
+    }
+    browser.__speechStarts = 0
+    browser.__speechStops = 0
+    browser.__speechAborts = 0
+    browser.__speechActive = false
+    class MockSpeechRecognition {
+      static current: MockSpeechRecognition | null = null
+      onstart: (() => void) | null = null
+      onend: (() => void) | null = null
+      onresult: ((event: unknown) => void) | null = null
+      onerror: ((event: unknown) => void) | null = null
+      constructor() { MockSpeechRecognition.current = this }
+      start() {
+        browser.__speechStarts = (browser.__speechStarts ?? 0) + 1
+        browser.__speechActive = true
+        this.onstart?.()
+      }
+      stop() {
+        browser.__speechStops = (browser.__speechStops ?? 0) + 1
+        browser.__speechActive = false
+        this.onend?.()
+      }
+      abort() {
+        browser.__speechAborts = (browser.__speechAborts ?? 0) + 1
+        browser.__speechActive = false
+        this.onend?.()
+      }
+    }
+    browser.__emitSpeech = (transcript) => MockSpeechRecognition.current?.onresult?.({
+      resultIndex: 0,
+      results: [{ 0: { transcript }, isFinal: true }],
+    })
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: MockSpeechRecognition })
+  })
+  watchBrowser(page)
+  await page.route(/fonts\.googleapis\.com|fonts\.gstatic\.com/, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
+  await page.goto('/demo.html')
+  await page.getByRole('button', { name: 'اختبار التحكم الصوتي' }).click()
+  await page.getByRole('button', { name: 'تفعيل التحكم الصوتي' }).click()
+  await expect(page.locator('.voice-status-card')).toHaveClass(/is-listening/)
+
+  await page.evaluate(() => {
+    const emit = (window as Window & { __emitSpeech?: (transcript: string) => void }).__emitSpeech
+    emit?.('افتح مقرراتي')
+    emit?.('افتح مقرراتي')
+  })
+  await expect(page.getByRole('heading', { name: 'مقرراتي الدراسية' })).toBeVisible()
+  await expect(page.locator('.voice-page')).toBeHidden()
+  expect(await page.evaluate(() => ({
+    starts: (window as Window & { __speechStarts?: number }).__speechStarts,
+    stops: (window as Window & { __speechStops?: number }).__speechStops,
+    active: (window as Window & { __speechActive?: boolean }).__speechActive,
+  }))).toEqual({ starts: 1, stops: 0, active: true })
+
+  await page.getByRole('button', { name: 'اختبار التحكم الصوتي' }).click()
+  await expect(page.locator('.voice-page')).toBeVisible()
+  await expect(page.locator('.voice-history li')).toHaveCount(1)
+  await expect(page.locator('.voice-status-card')).toHaveClass(/is-listening/)
+
+  for (const [phrase, heading] of [
+    ['افتح الاختبارات', 'الاختبارات التجريبية'],
+    ['افتح تقدمي', 'تقدمي الدراسي'],
+    ['ارجع للرئيسية', /صباح الخير يا مريم/],
+  ] as const) {
+    await page.evaluate((text) => (window as Window & { __emitSpeech?: (transcript: string) => void }).__emitSpeech?.(text), phrase)
+    await expect(page.getByRole('heading', { name: heading })).toBeVisible()
+    await expect(page.locator('.voice-page')).toBeHidden()
+    expect(await page.evaluate(() => (window as Window & { __speechActive?: boolean }).__speechActive)).toBe(true)
+  }
+
+  await page.getByRole('button', { name: 'اختبار التحكم الصوتي' }).click()
+  await expect(page.locator('.voice-page')).toBeVisible()
+  await expect(page.locator('.voice-status-card')).toHaveClass(/is-listening/)
+  await page.getByRole('button', { name: 'إيقاف طارئ للصوت والكاميرا' }).click()
+  await expect(page.getByRole('button', { name: 'تفعيل التحكم الصوتي' })).toBeEnabled()
+  expect(await page.evaluate(() => ({
+    active: (window as Window & { __speechActive?: boolean }).__speechActive,
+    stops: (window as Window & { __speechStops?: number }).__speechStops,
+  }))).toEqual({ active: false, stops: 1 })
 })
 
 test('speech recognition denial stops the microphone and a later permission grant can recover', async ({ page }) => {
@@ -235,6 +336,7 @@ test('speech recognition denial stops the microphone and a later permission gran
     Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: DeniedSpeechRecognition })
   })
   watchBrowser(page)
+  await page.route(/fonts\.googleapis\.com|fonts\.gstatic\.com/, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
   await page.goto('/demo.html')
   await page.getByRole('button', { name: 'اختبار التحكم الصوتي' }).click()
   await page.getByRole('button', { name: 'تفعيل التحكم الصوتي' }).click()
@@ -266,6 +368,7 @@ test('emergency stop immediately disables an active voice session', async ({ pag
     Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: MockSpeechRecognition })
   })
   watchBrowser(page)
+  await page.route(/fonts\.googleapis\.com|fonts\.gstatic\.com/, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }))
   await page.goto('/demo.html')
   await page.getByRole('button', { name: 'اختبار التحكم الصوتي' }).click()
   await page.getByRole('button', { name: 'تفعيل التحكم الصوتي' }).click()
@@ -337,16 +440,18 @@ test('mobile navigation remains operable by touch', async ({ browser }) => {
 
 test('authentication and demo reflow without horizontal overflow at target widths', async ({ page }) => {
   for (const route of ['/', '/demo.html']) {
+    await page.goto(route, { waitUntil: 'domcontentloaded' })
     for (const width of [320, 390, 720, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 })
-      await page.goto(route)
+      await expect(page.getByRole('heading').first()).toBeVisible()
       const documentWidth = await page.evaluate(() => document.documentElement.scrollWidth)
       expect(documentWidth, `${route} at ${width}px`).toBeLessThanOrEqual(width)
     }
   }
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/demo.html')
+  await page.goto('/demo.html', { waitUntil: 'commit' })
+  await expect(page.getByRole('heading').first()).toBeVisible()
   const sidebarTransitionDuration = await page.locator('#demo-sidebar').evaluate((element) => getComputedStyle(element).transitionDuration)
   expect(Number.parseFloat(sidebarTransitionDuration)).toBeLessThan(0.001)
 })

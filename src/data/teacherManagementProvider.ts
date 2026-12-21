@@ -5,17 +5,37 @@ export type ManagedCourse = { id: string; slug: string; scope: 'public' | 'class
 export type ManagedCourseVersion = { id: string; courseId: string; versionNumber: number; title: string; description: string; status: string; publishedAt: string | null }
 export type ManagedModule = { id: string; title: string; description: string; position: number }
 export type ManagedLesson = { id: string; moduleId: string; title: string; description: string; durationMinutes: number; lessonMode: string; contentType: string; position: number; contents: Array<{ id: string; body: string; contentType: string; position: number }>; attachments: Array<{ name: string; contentType: string; sizeBytes: number }> }
-export type TeacherWorkspace = { version: ManagedCourseVersion; modules: ManagedModule[]; lessons: ManagedLesson[] }
+export type ManagedAssessmentQuestion = { id: string; type: string; prompt: string; points: number; position: number }
+export type AssessmentEditorQuestion = ManagedAssessmentQuestion & {
+  options: Array<{ id: string; text: string }>
+  correctOptionId: string | null
+  acceptedAnswers: string[]
+  explanation: string
+}
+export type ManagedAssessment = {
+  id: string
+  assessmentId: string
+  versionNumber: number
+  title: string
+  description: string
+  durationMinutes: number
+  status: string
+  publishedAt: string | null
+  questions: ManagedAssessmentQuestion[]
+}
+export type AssessmentEditor = Omit<ManagedAssessment, 'questions'> & { updatedAt: string; questions: AssessmentEditorQuestion[] }
+export type TeacherWorkspace = { version: ManagedCourseVersion; modules: ManagedModule[]; lessons: ManagedLesson[]; assessments: ManagedAssessment[] }
 export type NewAssessmentQuestion = { type: 'multiple_choice' | 'true_false' | 'short_answer'; prompt: string; points: number; options?: string[]; correctOptionIndex?: number; acceptedAnswers?: string[]; explanation?: string }
 
 export class TeacherManagementError extends Error {
-  readonly kind: 'access-denied' | 'unavailable' | 'invalid' | 'not-draft' | 'partial-upload' | 'unsupported-content'
+  readonly kind: 'access-denied' | 'unavailable' | 'invalid' | 'not-draft' | 'conflict' | 'partial-upload' | 'unsupported-content'
   constructor(kind: TeacherManagementError['kind']) { super(kind); this.kind = kind; this.name = 'TeacherManagementError' }
 }
 type ErrorLike = { code?: string; status?: number } | null
 function check<T>(data: unknown, error: ErrorLike): T {
   if (error) {
     if (error.status === 401 || error.status === 403 || error.code === '42501') throw new TeacherManagementError('access-denied')
+    if (error.code === '40001') throw new TeacherManagementError('conflict')
     if (error.code === '22023' || error.code === '23514' || error.code === '23505') throw new TeacherManagementError('invalid')
     throw new TeacherManagementError('unavailable')
   }
@@ -57,12 +77,14 @@ export async function createDraftCourse(slug: string, title: string, description
 }
 
 export async function loadTeacherWorkspace(version: ManagedCourseVersion, client: SupabaseClient = getSupabaseAuthClient()): Promise<TeacherWorkspace> {
-  const [moduleResult, lessonResult] = await Promise.all([
+  const [moduleResult, lessonResult, assessmentResult] = await Promise.all([
     client.from('course_modules').select('id,title,description,position').eq('course_version_id', version.id).order('position', { ascending: true }),
     client.from('lessons').select('id,module_id,title,description,duration_minutes,lesson_mode,content_type,position').eq('course_version_id', version.id).is('archived_at', null).order('position', { ascending: true }),
+    client.from('assessments').select('id,course_version_id').eq('course_version_id', version.id).is('archived_at', null).order('created_at', { ascending: true }),
   ])
   const modules = check<Array<Record<string, unknown>>>(moduleResult.data ?? [], moduleResult.error).map((row) => ({ id: String(row.id), title: String(row.title), description: String(row.description ?? ''), position: Number(row.position) }))
   const lessons = check<Array<Record<string, unknown>>>(lessonResult.data ?? [], lessonResult.error)
+  const assessmentRows = check<Array<Record<string, unknown>>>(assessmentResult.data ?? [], assessmentResult.error)
   let contents: Array<Record<string, unknown>> = []
   let attachments: Array<Record<string, unknown>> = []
   if (lessons.length) {
@@ -73,12 +95,47 @@ export async function loadTeacherWorkspace(version: ManagedCourseVersion, client
     contents = check<Array<Record<string, unknown>>>(contentResult.data ?? [], contentResult.error)
     attachments = check<Array<Record<string, unknown>>>(attachmentResult.data ?? [], attachmentResult.error)
   }
+  let assessments: ManagedAssessment[] = []
+  if (assessmentRows.length) {
+    const versionResult = await client.from('assessment_versions')
+      .select('id,assessment_id,version_number,title,description,duration_minutes,status,published_at')
+      .in('assessment_id', assessmentRows.map((row) => row.id))
+      .order('version_number', { ascending: false })
+    const versionRows = check<Array<Record<string, unknown>>>(versionResult.data ?? [], versionResult.error)
+    let questionRows: Array<Record<string, unknown>> = []
+    if (versionRows.length) {
+      const questionResult = await client.from('assessment_questions')
+        .select('id,assessment_version_id,question_type,prompt,points,position')
+        .in('assessment_version_id', versionRows.map((row) => row.id))
+        .order('position', { ascending: true })
+      questionRows = check<Array<Record<string, unknown>>>(questionResult.data ?? [], questionResult.error)
+    }
+    assessments = versionRows.map((row) => ({
+      id: String(row.id),
+      assessmentId: String(row.assessment_id),
+      versionNumber: Number(row.version_number),
+      title: String(row.title),
+      description: String(row.description ?? ''),
+      durationMinutes: Number(row.duration_minutes),
+      status: String(row.status),
+      publishedAt: typeof row.published_at === 'string' ? row.published_at : null,
+      questions: questionRows
+        .filter((question) => question.assessment_version_id === row.id)
+        .map((question) => ({
+          id: String(question.id),
+          type: String(question.question_type),
+          prompt: String(question.prompt),
+          points: Number(question.points),
+          position: Number(question.position),
+        })),
+    }))
+  }
   return { version, modules, lessons: lessons.map((row) => ({
     id: String(row.id), moduleId: String(row.module_id), title: String(row.title), description: String(row.description ?? ''),
     durationMinutes: Number(row.duration_minutes), lessonMode: String(row.lesson_mode), contentType: String(row.content_type), position: Number(row.position),
     contents: contents.filter((content) => content.lesson_id === row.id).map((content) => ({ id: String(content.id), body: String(content.body), contentType: String(content.content_type), position: Number(content.block_position) })),
     attachments: attachments.filter((attachment) => attachment.lesson_id === row.id).map((attachment) => ({ name: String(attachment.display_name), contentType: String(attachment.content_type), sizeBytes: Number(attachment.size_bytes) })),
-  })) }
+  })), assessments }
 }
 
 export async function createDraftModule(version: ManagedCourseVersion, title: string, description = '', client: SupabaseClient = getSupabaseAuthClient()): Promise<void> {
@@ -157,32 +214,164 @@ export async function createDraftAssessment(version: ManagedCourseVersion, title
   const parentCanAcceptAssessmentDraft = version.status === 'draft' || version.status === 'published'
   if (!parentCanAcceptAssessmentDraft || !title.trim() || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440) throw new TeacherManagementError(!parentCanAcceptAssessmentDraft ? 'not-draft' : 'invalid')
   const auth = await client.auth.getUser(); if (auth.error) check(null, auth.error)
-  const userId = currentId(auth.data.user)
-  const assessmentResult = await client.from('assessments').insert({ course_id: version.courseId, course_version_id: version.id, created_by: userId }).select('id').single()
-  const assessment = check<{ id: string }>(assessmentResult.data, assessmentResult.error)
-  const newVersion = await client.from('assessment_versions').insert({ assessment_id: assessment.id, version_number: 1, title: title.trim(), description: description.trim(), duration_minutes: durationMinutes, status: 'draft' }).select('id').single()
-  return check<{ id: string }>(newVersion.data, newVersion.error).id
+  currentId(auth.data.user)
+  const result = await client.rpc('create_draft_assessment', {
+    p_course_version_id: version.id,
+    p_title: title.trim(),
+    p_description: description.trim(),
+    p_duration_minutes: durationMinutes,
+  })
+  const id = check<unknown>(result.data, result.error)
+  if (typeof id !== 'string' || !id) throw new TeacherManagementError('unavailable')
+  return id
+}
+
+function validateQuestion(question: NewAssessmentQuestion): void {
+  if (!question.prompt.trim() || question.prompt.trim().length > 8000 || !Number.isFinite(question.points) || question.points <= 0 || question.points > 1000 || (question.explanation?.length ?? 0) > 8000) throw new TeacherManagementError('invalid')
+  if (question.type === 'short_answer' ? !question.acceptedAnswers?.some((answer) => answer.trim()) : !question.options || question.options.length < 2 || (question.type === 'true_false' && question.options.length !== 2) || !Number.isInteger(question.correctOptionIndex) || question.correctOptionIndex! < 0 || question.correctOptionIndex! >= question.options.length) throw new TeacherManagementError('invalid')
+  if (question.type !== 'short_answer' && question.options?.some((option) => !option.trim() || option.length > 4000)) throw new TeacherManagementError('invalid')
+}
+
+export async function loadDraftAssessmentEditor(assessmentVersionId: string, client: SupabaseClient = getSupabaseAuthClient()): Promise<AssessmentEditor> {
+  if (!assessmentVersionId.trim()) throw new TeacherManagementError('invalid')
+  const auth = await client.auth.getUser(); if (auth.error) check(null, auth.error)
+  currentId(auth.data.user)
+  const result = await client.rpc('get_draft_assessment_editor', { p_version_id: assessmentVersionId })
+  const data = check<Record<string, unknown> | null>(result.data, result.error)
+  if (!data || typeof data.id !== 'string' || typeof data.assessment_id !== 'string' || typeof data.updated_at !== 'string' || !Array.isArray(data.questions)) {
+    throw new TeacherManagementError('unavailable')
+  }
+  const questions = data.questions.map((raw): AssessmentEditorQuestion => {
+    if (!raw || typeof raw !== 'object') throw new TeacherManagementError('unavailable')
+    const row = raw as Record<string, unknown>
+    if (typeof row.id !== 'string' || typeof row.type !== 'string' || typeof row.prompt !== 'string' || !Array.isArray(row.options) || !Array.isArray(row.accepted_answers)) throw new TeacherManagementError('unavailable')
+    const options = row.options.map((option) => {
+      if (!option || typeof option !== 'object' || typeof (option as Record<string, unknown>).id !== 'string' || typeof (option as Record<string, unknown>).text !== 'string') throw new TeacherManagementError('unavailable')
+      return { id: String((option as Record<string, unknown>).id), text: String((option as Record<string, unknown>).text) }
+    })
+    return {
+      id: row.id,
+      type: row.type,
+      prompt: row.prompt,
+      points: Number(row.points),
+      position: Number(row.position),
+      options,
+      correctOptionId: typeof row.correct_option_id === 'string' ? row.correct_option_id : null,
+      acceptedAnswers: row.accepted_answers.filter((answer): answer is string => typeof answer === 'string'),
+      explanation: typeof row.explanation === 'string' ? row.explanation : '',
+    }
+  })
+  return {
+    id: data.id,
+    assessmentId: data.assessment_id,
+    versionNumber: Number(data.version_number),
+    title: String(data.title ?? ''),
+    description: String(data.description ?? ''),
+    durationMinutes: Number(data.duration_minutes),
+    status: String(data.status ?? ''),
+    publishedAt: typeof data.published_at === 'string' ? data.published_at : null,
+    updatedAt: data.updated_at,
+    questions,
+  }
+}
+
+export function validateAssessmentEditor(editor: AssessmentEditor): string[] {
+  const issues: string[] = []
+  if (!editor.title.trim() || editor.title.trim().length > 240) issues.push('أدخل عنوانًا من 1 إلى 240 حرفًا.')
+  if (editor.description.length > 4000) issues.push('اختصر التعليمات إلى 4000 حرف أو أقل.')
+  if (!Number.isInteger(editor.durationMinutes) || editor.durationMinutes < 1 || editor.durationMinutes > 1440) issues.push('حدد مدة صحيحة من دقيقة إلى 1440 دقيقة.')
+  if (!editor.questions.length) issues.push('أضف سؤالًا واحدًا على الأقل.')
+  editor.questions.forEach((question, index) => {
+    const prefix = `السؤال ${index + 1}: `
+    if (!question.prompt.trim() || question.prompt.trim().length > 8000) issues.push(`${prefix}أدخل نصًا من 1 إلى 8000 حرف.`)
+    if (!Number.isFinite(question.points) || question.points <= 0 || question.points > 1000) issues.push(`${prefix}حدد درجة أكبر من صفر ولا تتجاوز 1000.`)
+    if (question.type === 'multiple_choice' && (question.options.length < 2 || !question.correctOptionId || !question.options.some((option) => option.id === question.correctOptionId))) issues.push(`${prefix}أضف خيارين على الأقل وحدد الإجابة الصحيحة.`)
+    else if (question.type === 'true_false' && (question.options.length !== 2 || !question.correctOptionId || !question.options.some((option) => option.id === question.correctOptionId))) issues.push(`${prefix}أضف خيارين وحدد الإجابة الصحيحة.`)
+    else if (question.type === 'short_answer' && !question.acceptedAnswers.some((answer) => answer.trim())) issues.push(`${prefix}أضف إجابة مقبولة واحدة على الأقل.`)
+  })
+  if (editor.questions.reduce((sum, question) => sum + question.points, 0) <= 0) issues.push('يجب أن يكون مجموع الدرجات أكبر من صفر.')
+  return issues
+}
+
+export async function saveDraftAssessmentSettings(
+  editor: AssessmentEditor,
+  settings: Pick<AssessmentEditor, 'title' | 'description' | 'durationMinutes'>,
+  client: SupabaseClient = getSupabaseAuthClient(),
+): Promise<string> {
+  if (!editor.id || editor.status !== 'draft' || !settings.title.trim() || settings.title.trim().length > 240 || settings.description.length > 4000 || !Number.isInteger(settings.durationMinutes) || settings.durationMinutes < 1 || settings.durationMinutes > 1440) throw new TeacherManagementError(editor.status !== 'draft' ? 'not-draft' : 'invalid')
+  const auth = await client.auth.getUser(); if (auth.error) check(null, auth.error)
+  currentId(auth.data.user)
+  const result = await client.from('assessment_versions').update({ title: settings.title.trim(), description: settings.description.trim(), duration_minutes: settings.durationMinutes })
+    .eq('id', editor.id).eq('status', 'draft').eq('updated_at', editor.updatedAt).select('updated_at').maybeSingle()
+  const row = check<Record<string, unknown> | null>(result.data, result.error)
+  if (!row || typeof row.updated_at !== 'string') throw new TeacherManagementError('conflict')
+  return row.updated_at
+}
+
+export async function saveDraftAssessmentQuestion(
+  assessmentVersionId: string,
+  expectedUpdatedAt: string,
+  question: NewAssessmentQuestion,
+  questionId: string | null = null,
+  client: SupabaseClient = getSupabaseAuthClient(),
+): Promise<void> {
+  if (!assessmentVersionId.trim() || !expectedUpdatedAt) throw new TeacherManagementError('invalid')
+  validateQuestion(question)
+  const auth = await client.auth.getUser(); if (auth.error) check(null, auth.error)
+  currentId(auth.data.user)
+  const result = await client.rpc('save_draft_assessment_question', {
+    p_version_id: assessmentVersionId,
+    p_question_id: questionId,
+    p_question_type: question.type,
+    p_prompt: question.prompt.trim(),
+    p_points: question.points,
+    p_options: question.type === 'short_answer' ? [] : question.options!.map((option) => option.trim()),
+    p_correct_option_index: question.type === 'short_answer' ? null : question.correctOptionIndex! + 1,
+    p_accepted_text_answers: question.type === 'short_answer' ? question.acceptedAnswers!.map((answer) => answer.trim()).filter(Boolean) : [],
+    p_explanation: question.explanation?.trim() ?? '',
+    p_expected_updated_at: expectedUpdatedAt,
+  })
+  check(result.data, result.error)
 }
 
 export async function addDraftAssessmentQuestion(assessmentVersionId: string, question: NewAssessmentQuestion, client: SupabaseClient = getSupabaseAuthClient()): Promise<void> {
-  if (!question.prompt.trim() || !Number.isFinite(question.points) || question.points <= 0) throw new TeacherManagementError('invalid')
-  if (question.type === 'short_answer' ? !question.acceptedAnswers?.some((answer) => answer.trim()) : !question.options || question.options.length < 2 || (question.type === 'true_false' && question.options.length !== 2) || question.correctOptionIndex === undefined || question.correctOptionIndex < 0 || question.correctOptionIndex >= question.options.length) throw new TeacherManagementError('invalid')
+  const editor = await loadDraftAssessmentEditor(assessmentVersionId, client)
+  return saveDraftAssessmentQuestion(assessmentVersionId, editor.updatedAt, question, null, client)
+}
+
+export async function deleteDraftAssessmentQuestion(assessmentVersionId: string, questionId: string, expectedUpdatedAt: string, client: SupabaseClient = getSupabaseAuthClient()): Promise<void> {
+  if (!assessmentVersionId.trim() || !questionId.trim() || !expectedUpdatedAt) throw new TeacherManagementError('invalid')
   const auth = await client.auth.getUser(); if (auth.error) check(null, auth.error)
-  const version = await client.from('assessment_versions').select('id,status,assessment_id').eq('id', assessmentVersionId).maybeSingle()
-  const versionRow = check<Record<string, unknown> | null>(version.data, version.error)
-  if (!versionRow || versionRow.status !== 'draft') throw new TeacherManagementError('not-draft')
-  const questionsResult = await client.from('assessment_questions').select('position').eq('assessment_version_id', assessmentVersionId).order('position', { ascending: false }).limit(1)
-  const position = (check<Array<{ position: number }>>(questionsResult.data ?? [], questionsResult.error)[0]?.position ?? 0) + 1
-  const questionResult = await client.from('assessment_questions').insert({ assessment_version_id: assessmentVersionId, question_type: question.type, prompt: question.prompt.trim(), points: question.points, position }).select('id').single()
-  const row = check<{ id: string }>(questionResult.data, questionResult.error)
-  let correctOptionId: string | null = null
-  if (question.type !== 'short_answer') {
-    const options = await client.from('assessment_options').insert(question.options!.map((option, index) => ({ question_id: row.id, option_text: option.trim(), position: index + 1 }))).select('id,position')
-    const created = check<Array<{ id: string; position: number }>>(options.data, options.error)
-    correctOptionId = created.find((option) => option.position === question.correctOptionIndex! + 1)?.id ?? null
-  }
-  const key = await client.rpc('set_assessment_answer_key', { p_question_id: row.id, p_correct_option_id: correctOptionId, p_acceptable_text_answers: question.type === 'short_answer' ? question.acceptedAnswers!.map((answer) => answer.trim()).filter(Boolean) : [], p_explanation: question.explanation?.trim() ?? '' })
-  check(key.data, key.error)
+  currentId(auth.data.user)
+  const result = await client.rpc('delete_draft_assessment_question', { p_version_id: assessmentVersionId, p_question_id: questionId, p_expected_updated_at: expectedUpdatedAt })
+  check(result.data, result.error)
+}
+
+export async function moveDraftAssessmentQuestion(assessmentVersionId: string, questionId: string, direction: 'up' | 'down', expectedUpdatedAt: string, client: SupabaseClient = getSupabaseAuthClient()): Promise<void> {
+  if (!assessmentVersionId.trim() || !questionId.trim() || !expectedUpdatedAt || !['up', 'down'].includes(direction)) throw new TeacherManagementError('invalid')
+  const auth = await client.auth.getUser(); if (auth.error) check(null, auth.error)
+  currentId(auth.data.user)
+  const result = await client.rpc('move_draft_assessment_question', {
+    p_version_id: assessmentVersionId,
+    p_question_id: questionId,
+    p_direction: direction,
+    p_expected_updated_at: expectedUpdatedAt,
+  })
+  check(result.data, result.error)
+}
+
+export async function publishDraftAssessment(assessmentVersionId: string, client: SupabaseClient = getSupabaseAuthClient()): Promise<void> {
+  if (!assessmentVersionId.trim()) throw new TeacherManagementError('invalid')
+  const auth = await client.auth.getUser(); if (auth.error) check(null, auth.error)
+  currentId(auth.data.user)
+  const statusResult = await client.from('assessment_versions').select('id,status').eq('id', assessmentVersionId).maybeSingle()
+  const statusRow = check<Record<string, unknown> | null>(statusResult.data, statusResult.error)
+  if (!statusRow || statusRow.status !== 'draft') throw new TeacherManagementError('not-draft')
+  const editor = await loadDraftAssessmentEditor(assessmentVersionId, client)
+  if (editor.status !== 'draft') throw new TeacherManagementError('not-draft')
+  if (validateAssessmentEditor(editor).length) throw new TeacherManagementError('invalid')
+  const result = await client.rpc('publish_assessment_version', { p_version_id: assessmentVersionId })
+  check(result.data, result.error)
 }
 
 export async function submitTeacherCourseForReview(version: ManagedCourseVersion, client: SupabaseClient = getSupabaseAuthClient()): Promise<void> {

@@ -1,3 +1,5 @@
+> Historical snapshot: any root-directory database commands below are superseded. Use [SETUP_SUPABASE.md](./SETUP_SUPABASE.md), which runs database operations only in a marked disposable temporary project.
+
 # تقرير الفحص التمهيدي لـ Supabase
 
 **التاريخ:** 9 نوفمبر 2026  

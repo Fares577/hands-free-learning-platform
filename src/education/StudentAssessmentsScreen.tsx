@@ -5,9 +5,9 @@ import {
   type ActiveAssessmentAttempt, type AssessmentQuestion, type AssessmentResponse,
   type AssessmentReview, type AssessmentResult, type StudentAssessment,
 } from '../data/studentAssessmentsProvider'
-import '../App.css'
 import { useAssistiveControl } from '../assistive/AssistiveControlProvider'
 import type { AssistiveInputSource } from '../assistive/assistiveControl'
+import AssessmentDictation from './AssessmentDictation'
 
 type ListState = { status: 'loading' } | { status: 'success'; assessments: StudentAssessment[] } | { status: 'empty' } | { status: 'error' | 'access-denied' }
 type DetailState = { status: 'loading' } | { status: 'ready'; questions: AssessmentQuestion[] } | { status: 'error' | 'access-denied' }
@@ -20,6 +20,7 @@ function failureKind(error: unknown): 'access-denied' | 'error' {
 export default function StudentAssessmentsScreen({ onBack }: { onBack: (source?: AssistiveInputSource) => void }) {
   const assistive = useAssistiveControl()
   const registerAssistiveHandler = assistive.registerHandler
+  const dictationInput = assistive.input('dictation')
   const [list, setList] = useState<ListState>({ status: 'loading' })
   const [listRetry, setListRetry] = useState(0)
   const [selected, setSelected] = useState<StudentAssessment | null>(null)
@@ -207,9 +208,20 @@ export default function StudentAssessmentsScreen({ onBack }: { onBack: (source?:
     {detail.status === 'ready' && attempt && question && <div className="student-assessment-attempt">
       <p role="status" aria-live="polite">السؤال {currentIndex + 1} من {detail.questions.length} · {isSaved ? 'تم حفظ الإجابة' : 'الإجابة غير محفوظة'}</p>
       <progress max={detail.questions.length} value={currentIndex + 1} aria-label={`تقدم الاختبار: السؤال ${currentIndex + 1} من ${detail.questions.length}`} />
-      {question.type === 'short_answer' ? <label className="student-assessment-text-answer" htmlFor="assessment-response">{question.prompt}
-        <textarea id="assessment-response" maxLength={20000} value={currentResponse?.text ?? ''} onChange={(event) => setResponse({ questionId: question.id, optionId: null, text: event.target.value })} />
-      </label> : <fieldset className="exam-question"><legend>{question.prompt}</legend>
+      {question.type === 'short_answer' ? <>
+        <label className="student-assessment-text-answer" htmlFor="assessment-response">{question.prompt}
+          <textarea id="assessment-response" maxLength={20000} value={currentResponse?.text ?? ''} onChange={(event) => setResponse({ questionId: question.id, optionId: null, text: event.target.value })} />
+        </label>
+        <AssessmentDictation
+          key={question.id}
+          value={currentResponse?.text ?? ''}
+          onTranscript={(text) => setResponse({ questionId: question.id, optionId: null, text })}
+          onInputActiveChange={dictationInput.setActive}
+          active={assistive.state.activeSources.includes('dictation')}
+          voiceActive={assistive.state.activeSources.includes('voice')}
+          questionKey={question.id}
+        />
+      </> : <fieldset className="exam-question"><legend>{question.prompt}</legend>
         {question.options.map((option) => <label className="exam-option" key={option.id}>
           <input type="radio" name={`question-${question.id}`} checked={currentResponse?.optionId === option.id} onChange={() => setResponse({ questionId: question.id, optionId: option.id, text: null })} />
           <span>{option.text}</span>

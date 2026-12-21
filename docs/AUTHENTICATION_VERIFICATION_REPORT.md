@@ -1,3 +1,5 @@
+> Historical snapshot: the manual credential-export instructions below are superseded. Use the isolated workflow in [SETUP_SUPABASE.md](./SETUP_SUPABASE.md); do not supply hosted credentials to integration tests.
+
 ﻿# Authentication Backend Verification Report
 
 Date: 2026-11-10

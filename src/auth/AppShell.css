@@ -50,10 +50,13 @@
 .app-shell-navigation-item[aria-current='page'] { border-color: var(--primary); color: #fff; background: var(--primary); }
 
 .app-shell-workspace { min-width: 0; }
-.authenticated-app-shell button { min-height: 56px; }
+.authenticated-app-shell button:not(.ds-button--md):not(.ds-button--secondary):not(.ds-button--ghost) { min-height: 56px; }
 .authenticated-app-shell button.secondary,
 .authenticated-app-shell button.account-button-secondary,
-.authenticated-app-shell button.account-button-quiet { min-height: 48px; }
+.authenticated-app-shell button.account-button-quiet,
+.authenticated-app-shell button.ds-button--md,
+.authenticated-app-shell button.ds-button--secondary,
+.authenticated-app-shell button.ds-button--ghost { min-height: 48px; }
 .authenticated-app-shell .student-courses-main { margin-block-start: 10px; }
 .authenticated-app-shell .teacher-workspace,
 .authenticated-app-shell .admin-workspace { margin-block-start: 10px; }
@@ -126,4 +129,76 @@
 
 @media (prefers-reduced-motion: reduce) {
   .app-shell-navigation-item { transition: none; }
+}
+
+/* A single navigation surface makes the active role destination easier to scan. */
+.authenticated-app-shell {
+  background:
+    radial-gradient(ellipse at 92% 0%, rgb(122 203 197 / 12%), transparent 28rem),
+    var(--background);
+}
+.authenticated-app-shell .account-session-bar {
+  border-block-end-color: var(--border-soft);
+  background: color-mix(in srgb, var(--surface) 94%, var(--primary-soft));
+  box-shadow: 0 4px 18px rgb(43 31 51 / 5%);
+}
+.app-shell-navigation {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-xl);
+  background: rgb(255 253 251 / 88%);
+  box-shadow: var(--shadow-sm);
+}
+.app-shell-navigation-item {
+  min-width: 0;
+  border-color: transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+}
+.app-shell-navigation-item:hover { border-color: var(--border-soft); color: var(--primary); background: var(--primary-soft); }
+.app-shell-navigation-item[aria-current='page'] {
+  border-color: color-mix(in srgb, var(--secondary) 32%, var(--border-soft));
+  color: var(--primary);
+  background: linear-gradient(135deg, var(--primary-soft), var(--accent-soft));
+  box-shadow: var(--shadow-xs);
+}
+
+/* A single navigation surface makes the active role destination easier to scan. */
+.authenticated-app-shell {
+  background:
+    radial-gradient(ellipse at 92% 0%, rgb(122 203 197 / 12%), transparent 28rem),
+    var(--background);
+}
+.authenticated-app-shell .account-session-bar {
+  border-block-end-color: var(--border-soft);
+  background: color-mix(in srgb, var(--surface) 94%, var(--primary-soft));
+  box-shadow: 0 4px 18px rgb(43 31 51 / 5%);
+}
+.app-shell-navigation {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-xl);
+  background: rgb(255 253 251 / 88%);
+  box-shadow: var(--shadow-sm);
+}
+.app-shell-navigation-item {
+  min-width: 0;
+  border-color: transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+}
+.app-shell-navigation-item:hover { border-color: var(--border-soft); color: var(--primary); background: var(--primary-soft); }
+.app-shell-navigation-item[aria-current='page'] {
+  border-color: color-mix(in srgb, var(--secondary) 32%, var(--border-soft));
+  color: var(--primary);
+  background: linear-gradient(135deg, var(--primary-soft), var(--accent-soft));
+  box-shadow: var(--shadow-xs);
 }

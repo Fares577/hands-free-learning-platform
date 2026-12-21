@@ -56,7 +56,7 @@ export interface TeacherRegistrationResult {
 
 export interface AccountSnapshot {
   user: User
-  profile: { id: string; display_name: string; avatar_path: string | null; locale: string }
+  profile: { id: string; display_name: string; avatar_path: string | null; locale: string; disabled_at: string | null }
   roles: string[]
   teacherApplications: Array<{ id: string; status: string; subject_area: string; qualifications: string; created_at: string }>
 }
@@ -156,8 +156,8 @@ export function createAuthService(client: AuthClient = getSupabaseAuthClient()) 
     async getAccountSnapshot(): Promise<AccountSnapshot> {
       const user = await currentUser()
       const [profile, roles, applications] = await Promise.all([
-        unwrap<Record<string, unknown>>(client.from('profiles').select('id,display_name,avatar_path,locale').eq('id', user.id).single()),
-        unwrap<Array<{ role: string }>>(client.from('user_roles').select('role').eq('user_id', user.id)),
+        unwrap<Record<string, unknown>>(client.from('profiles').select('id,display_name,avatar_path,locale,disabled_at').eq('id', user.id).single()),
+        unwrap<Array<{ role: string }>>(client.from('user_roles').select('role').eq('user_id', user.id).is('revoked_at', null)),
         unwrap<AccountSnapshot['teacherApplications']>(client.from('teacher_applications').select('id,status,subject_area,qualifications,created_at').eq('applicant_id', user.id).order('created_at', { ascending: false })),
       ])
       return {
@@ -172,7 +172,7 @@ export function createAuthService(client: AuthClient = getSupabaseAuthClient()) 
       const name = displayName.trim()
       if (!name || name.length > 120) throw new AuthenticationError('invalid_input', 'Authentication request could not be completed.')
       const user = await currentUser()
-      return unwrap<AccountSnapshot['profile']>(client.from('profiles').update({ display_name: name }).eq('id', user.id).select('id,display_name,avatar_path,locale').single())
+      return unwrap<AccountSnapshot['profile']>(client.from('profiles').update({ display_name: name }).eq('id', user.id).select('id,display_name,avatar_path,locale,disabled_at').single())
     },
 
     async getMfaAssurance() {

@@ -7,40 +7,26 @@ The current local config enables email confirmations. Supabase Local captures ou
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY`
 
-Use the local API URL and anon/publishable key from `npx.cmd supabase status`. Do not add a service-role key to a `VITE_` variable, the browser bundle, or a committed `.env` file. The SDK's built-in session persistence and refresh are enabled; do not add a second token store.
+Use the local API URL and anon/publishable key from `npx.cmd --yes supabase@3.1.0 status`. Do not add a service-role key to a `VITE_` variable, the browser bundle, or a committed `.env` file. The SDK's built-in session persistence and refresh are enabled; do not add a second token store.
 
 Before allowing signups, configure a valid local redirect in `[auth].site_url` / `additional_redirect_urls`. For a hosted project, configure a real SMTP provider, sender identity, production site URL, and explicit reset/confirmation redirect allowlist. Do not use broad wildcard redirects. The built-in local Mailpit SMTP is for development only.
 
-Apply schema changes without resetting the database:
+The source Supabase configuration is for repository development, not the destructive integration-test reset path. For integration tests, prepare a fresh isolated test project and run them only through:
 
 ```powershell
-npx.cmd supabase migration up --local
-```
-
-This is an additive forward migration that adds `public.resubmit_teacher_application(text,text)`. Do not run `supabase db reset` for it.
-
-## Real local Auth integration
-
-Keep credentials in the current PowerShell process only. Load the values from local `supabase status` without saving them to a file, then run:
-
-```powershell
-$env:SUPABASE_URL = 'http://127.0.0.1:54321'
-$env:SUPABASE_ANON_KEY = '<local anon key>'
-$env:SUPABASE_SERVICE_ROLE_KEY = '<local service-role key>'
-$env:MAILPIT_URL = 'http://127.0.0.1:54324'
+npm.cmd run prepare:test:supabase
+# Set SUPABASE_TEST_WORKDIR to the temporary path printed above.
+npx.cmd --yes supabase@3.1.0 start --workdir $env:SUPABASE_TEST_WORKDIR
+npx.cmd --yes supabase@3.1.0 db reset --workdir $env:SUPABASE_TEST_WORKDIR
 npm.cmd run test:auth
-Remove-Item Env:SUPABASE_URL, Env:SUPABASE_ANON_KEY, Env:SUPABASE_SERVICE_ROLE_KEY, Env:MAILPIT_URL
+npm.cmd run test:db
 ```
 
-The test refuses non-loopback API/Mailpit URLs. The service-role key is used only by the harness to inspect fixtures, simulate a rejected decision on its own test application, and clean up identities that the same run created. It is never used by `src/auth` and is not emitted in test output. If the test stops unexpectedly, inspect only the unique `auth-*` accounts created during that run before cleaning anything up.
+See [`SETUP_SUPABASE.md`](./SETUP_SUPABASE.md) for the disposable workdir guard, Storage suite, cleanup, and troubleshooting. The generated test copy contains the current migration; no production credential or hosted project is used.
 
-PostgreSQL contract and behavior tests are run separately with:
+Auth and Storage test accounts are random per-run identities and are cleaned up by the local integration harness. No fixed passwords are checked into the repository. Do not manually export a service-role key or run these tests against the repository's default stack.
 
-```powershell
-npx.cmd supabase test db --local
-```
-
-This executes pgTAP fixtures transactionally. It does not reset the database.
+`test:db` executes pgTAP fixtures transactionally; the explicit reset above applies only to the isolated test copy.
 
 ## First administrator provisioning
 

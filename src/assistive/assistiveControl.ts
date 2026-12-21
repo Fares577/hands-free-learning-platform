@@ -1,6 +1,6 @@
 import type { CommandIntent } from '../voice/commandRegistry'
 
-export type AssistiveInputSource = 'voice' | 'head' | 'keyboard' | 'pointer'
+export type AssistiveInputSource = 'voice' | 'dictation' | 'head' | 'keyboard' | 'pointer'
 export type AssistiveRole = 'demo' | 'student' | 'teacher' | 'administrator'
 export type AssistiveActionPayload = Record<string, unknown>
 

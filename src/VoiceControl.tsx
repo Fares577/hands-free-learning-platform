@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { COMMAND_PHRASES, INTENT_LABELS, interpretCommand, type NavigationIntent } from './voice/interpretCommand'
 import { CommandExecutionGuard, runCommand } from './voice/commandExecution'
 import { COMMAND_REGISTRY, type CommandIntent } from './voice/commandRegistry'
+import type { AssistiveActionResult } from './assistive/assistiveControl'
 import './VoiceControl.css'
 
 type SpeechRecognitionAlternativeLike = { transcript: string }
@@ -27,6 +28,10 @@ type RecognitionWindow = Window & {
 }
 type VoiceStatus = 'unsupported' | 'enabled-ready' | 'listening' | 'reconnecting' | 'disabled' | 'permission-needed' | 'fatal-error'
 type HistoryEntry = { id: number; transcript: string; intent: string; action: string }
+const PAGE_NAVIGATION_INTENTS = new Set<CommandIntent>([
+  'open-exams', 'open-invitations', 'open-course-by-name', 'open-lesson-by-name', 'open-first-course', 'open-second-course',
+  'open-third-course', 'back-to-courses', 'open-first-lesson', 'next-lesson', 'previous-lesson', 'back',
+])
 
 const MAX_RETRY_DELAY = 8000
 const INITIAL_RETRY_DELAY = 500
@@ -48,6 +53,7 @@ function errorMessage(error: string) {
   if (error === 'not-allowed' || error === 'service-not-allowed') return 'لم يُسمح باستخدام الميكروفون. اسمح للمتصفح بالوصول إليه، ثم فعّل التحكم الصوتي مرة أخرى.'
   if (error === 'audio-capture') return 'لم يتم العثور على ميكروفون متاح. تحقق من توصيله وإعداداته ثم حاول مجددًا.'
   if (error === 'language-not-supported') return 'لا يدعم المتصفح التعرف على اللغة العربية المصرية في هذه الجلسة.'
+  if (error === 'not-supported') return 'هذا المتصفح لا يدعم جلسة التعرف على الكلام المطلوبة.'
   if (error === 'network') return 'انقطع الاتصال بخدمة التعرف على الكلام. سيحاول التحكم الصوتي الاتصال مجددًا.'
   if (error === 'no-speech') return 'لم يتم رصد كلام في هذه المحاولة. سيظل التحكم الصوتي مفعّلًا ويحاول الاستماع مجددًا.'
   if (error === 'aborted') return 'انتهت جلسة التعرف، وسيحاول التحكم الصوتي استئنافها.'
@@ -63,14 +69,17 @@ type VoiceControlProps = {
   onEducationCommand: (intent: CommandIntent) => string
   emergencyStopVersion: number
   onStatusChange?: (status: VoiceStatus, command: string, action: string) => void
-  onAssistiveIntent?: (intent: CommandIntent, matchedPhrase: string) => string
+  onAssistiveIntent?: (intent: CommandIntent, matchedPhrase: string, argument?: string) => string | AssistiveActionResult
+  onNavigationSuccess?: () => void
   onInputActiveChange?: (active: boolean) => void
   onEmergencyStop?: () => void
   workspaceMode?: boolean
+  visible?: boolean
   availableIntents?: readonly CommandIntent[]
+  inputBlocked?: boolean
 }
 
-export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigation, onCancel, onEducationCommand, emergencyStopVersion, onStatusChange, onAssistiveIntent, onInputActiveChange, onEmergencyStop, workspaceMode = false, availableIntents }: VoiceControlProps) {
+export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigation, onCancel, onEducationCommand, emergencyStopVersion, onStatusChange, onAssistiveIntent, onNavigationSuccess, onInputActiveChange, onEmergencyStop, workspaceMode = false, visible = true, availableIntents, inputBlocked = false }: VoiceControlProps) {
   const Recognition = typeof window === 'undefined' ? undefined : (window as RecognitionWindow).SpeechRecognition ?? (window as RecognitionWindow).webkitSpeechRecognition
   const [status, setStatus] = useState<VoiceStatus>(Recognition ? 'disabled' : 'unsupported')
   const [enabled, setEnabled] = useState(false)
@@ -95,6 +104,7 @@ export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigat
   const onCancelRef = useRef(onCancel)
   const onEducationCommandRef = useRef(onEducationCommand)
   const onAssistiveIntentRef = useRef(onAssistiveIntent)
+  const onNavigationSuccessRef = useRef(onNavigationSuccess)
   const onInputActiveChangeRef = useRef(onInputActiveChange)
   const commandGuardRef = useRef(new CommandExecutionGuard())
   const emergencyVersionRef = useRef(emergencyStopVersion)
@@ -150,9 +160,16 @@ export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigat
           cancel: () => onCancelRef.current(),
           education: (intent: CommandIntent) => onEducationCommandRef.current(intent),
         }
-        actionLabel = interpretation.intent === 'stop-listening'
+        const execution = interpretation.intent === 'stop-listening'
           ? runCommand(interpretation.intent, handlers)
-          : onAssistiveIntentRef.current?.(interpretation.intent, interpretation.matchedPhrase) ?? runCommand(interpretation.intent, handlers)
+          : onAssistiveIntentRef.current?.(interpretation.intent, interpretation.matchedPhrase, interpretation.argument) ?? runCommand(interpretation.intent, handlers)
+        actionLabel = typeof execution === 'string' ? execution : execution.message
+        if (typeof execution !== 'string' && execution.status === 'executed'
+          && (PAGE_NAVIGATION_INTENTS.has(interpretation.intent)
+            || (interpretation.intent !== 'scroll-top' && interpretation.intent !== 'scroll-bottom'
+              && COMMAND_REGISTRY.some((command) => command.intent === interpretation.intent && command.action === 'navigate')))) {
+          onNavigationSuccessRef.current?.()
+        }
         message = actionLabel
       } else if (interpretation.status === 'ambiguous') {
         intentLabel = `غير واضح: ${interpretation.candidates.map((candidate) => INTENT_LABELS[candidate]).join(' أو ')}`
@@ -218,12 +235,21 @@ export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigat
       recognition.start()
     } catch (cause) {
       recognitionRef.current = null
-      const startError = cause instanceof DOMException ? cause.name : ''
+      const startError = typeof cause === 'object' && cause !== null && 'name' in cause && typeof cause.name === 'string' ? cause.name : ''
       if (startError === 'NotAllowedError' || startError === 'SecurityError') {
         enabledRef.current = false
         setEnabled(false)
+        onInputActiveChangeRef.current?.(false)
         setStatus('permission-needed')
         setError('لم يُسمح باستخدام الميكروفون. اسمح للمتصفح بالوصول إليه، ثم فعّل التحكم الصوتي مرة أخرى.')
+        return
+      }
+      if (startError === 'NotSupportedError') {
+        enabledRef.current = false
+        setEnabled(false)
+        onInputActiveChangeRef.current?.(false)
+        setStatus('fatal-error')
+        setError(errorMessage('not-supported'))
         return
       }
       setStatus('reconnecting')
@@ -253,6 +279,7 @@ export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigat
     clearRetryTimer()
     setStatus(Recognition ? 'disabled' : 'unsupported')
     const recognition = recognitionRef.current
+    recognitionRef.current = null
     if (recognition) {
       try { recognition.stop() } catch { /* The browser may already have ended the session. */ }
     }
@@ -267,8 +294,9 @@ export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigat
     onCancelRef.current = onCancel
     onEducationCommandRef.current = onEducationCommand
     onAssistiveIntentRef.current = onAssistiveIntent
+    onNavigationSuccessRef.current = onNavigationSuccess
     onInputActiveChangeRef.current = onInputActiveChange
-  }, [disableVoiceControl, onAssistiveIntent, onBackNavigation, onCancel, onEducationCommand, onHelp, onInputActiveChange, onNavigate, scheduleRestart])
+  }, [disableVoiceControl, onAssistiveIntent, onBackNavigation, onCancel, onEducationCommand, onHelp, onInputActiveChange, onNavigate, onNavigationSuccess, scheduleRestart])
 
   useEffect(() => { onStatusChange?.(status, lastIntent, action) }, [action, lastIntent, onStatusChange, status])
   useEffect(() => {
@@ -277,8 +305,14 @@ export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigat
     disableVoiceControl()
   }, [disableVoiceControl, emergencyStopVersion])
 
+  useEffect(() => {
+    const stopForDictation = () => disableVoiceControl()
+    window.addEventListener('assistive-dictation-start', stopForDictation)
+    return () => window.removeEventListener('assistive-dictation-start', stopForDictation)
+  }, [disableVoiceControl])
+
   const enableVoiceControl = () => {
-    if (!Recognition || enabledRef.current) return
+    if (!Recognition || enabledRef.current || inputBlocked) return
     enabledRef.current = true
     setEnabled(true)
     onInputActiveChangeRef.current?.(true)
@@ -330,7 +364,7 @@ export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigat
   }, [clearRetryTimer, scheduleRestart])
 
   return (
-    <section className="voice-page" aria-labelledby="voice-title">
+    <section className="voice-page" aria-labelledby="voice-title" hidden={!visible}>
       <div className="voice-page-heading">
         <div>
           <p className="section-kicker">{workspaceMode ? 'وسيلة تحكم اختيارية' : 'تجربة أولية · العربية المصرية'}</p>
@@ -352,7 +386,7 @@ export default function VoiceControl({ onBack, onNavigate, onHelp, onBackNavigat
           type="button"
           className={enabled ? 'voice-stop' : 'voice-start'}
           onClick={enabled ? disableVoiceControl : enableVoiceControl}
-          disabled={!Recognition}
+          disabled={!Recognition || inputBlocked}
           aria-pressed={enabled}
           aria-describedby="voice-privacy"
         >{enabled ? 'تعطيل التحكم الصوتي' : 'تفعيل التحكم الصوتي'}</button>

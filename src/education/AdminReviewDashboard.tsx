@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { m } from 'motion/react'
+import { dsPageEntranceProps, dsStaggerContainerProps, dsStaggerItemVariants } from '../components/ui/motionPresets'
 import {
   AdminReviewError, assertAdministratorAal2, decideCourseReview, loadAdminReviewQueue,
   loadReviewDetails, publishApprovedCourse, type ReviewDetails, type ReviewQueueItem,
 } from '../data/adminReviewProvider'
-import '../App.css'
 import TeacherApplicationsPanel from './TeacherApplicationsPanel'
 import AdminUserManagementPanel from './AdminUserManagementPanel'
 import { useAssistiveControl } from '../assistive/AssistiveControlProvider'
@@ -24,6 +25,7 @@ function courseStatusLabel(status: string) {
 }
 
 export default function AdminReviewDashboard() {
+  const [hasAnimatedReviewQueue, setHasAnimatedReviewQueue] = useState(false)
   const assistive = useAssistiveControl()
   const registerAssistiveHandler = assistive.registerHandler
   const [items, setItems] = useState<ReviewQueueItem[]>([])
@@ -139,7 +141,7 @@ export default function AdminReviewDashboard() {
     finally { setBusy(false) }
   }
 
-  return <main className="role-scaffold management-dashboard admin-workspace" aria-labelledby="admin-dashboard-title" aria-busy={status === 'loading'}>
+  return <m.main {...dsPageEntranceProps} className="role-scaffold management-dashboard admin-workspace" aria-labelledby="admin-dashboard-title" aria-busy={status === 'loading'}>
     <header className="admin-workspace-header"><p className="account-eyebrow">مساحة الإدارة · تتطلب AAL2</p><h1 id="admin-dashboard-title">مراجعة المحتوى والطلبات</h1>
     <p>تُراجع طلبات المعلمين وإصدارات الكورسات من هنا. يُعاد التحقق من الدور ومستوى AAL2 قبل تحميل التفاصيل وقبل كل قرار.</p></header>
     <AdminUserManagementPanel />
@@ -155,11 +157,11 @@ export default function AdminReviewDashboard() {
     {status === 'access-denied' && <div role="alert" className="education-load-error">رُفض الوصول إلى قائمة الإدارة. <button type="button" onClick={refreshQueue}>إعادة التحقق</button></div>}
     {status === 'error' && <div role="alert" className="education-load-error">تعذر تحميل قائمة المراجعة. <button type="button" onClick={refreshQueue}>إعادة المحاولة</button></div>}
     {status === 'empty' && <p role="status">لا توجد إصدارات عامة بانتظار المراجعة أو النشر.</p>}
-    {status === 'ready' && items.length > 0 && <div className="exam-list admin-review-queue">{items.map((item) => <article className="exam-card admin-queue-card" key={item.reviewId}>
+    {status === 'ready' && items.length > 0 && <m.div {...dsStaggerContainerProps} initial={hasAnimatedReviewQueue ? false : 'hidden'} onAnimationStart={() => setHasAnimatedReviewQueue(true)} className="exam-list admin-review-queue">{items.map((item, index) => <m.article custom={index} variants={dsStaggerItemVariants} className="exam-card admin-queue-card" key={item.reviewId}>
       <div className="admin-queue-card-heading"><div><h3>{item.title}</h3><p>{item.slug} · الإصدار {item.versionNumber} · {item.scope === 'public' ? 'مقرر عام' : 'مقرر صفي'}</p></div><span className={`admin-status-pill ${item.reviewStatus === 'pending' ? 'is-pending' : item.reviewStatus === 'approved' ? 'is-approved' : 'is-rejected'}`}>{courseStatusLabel(item.reviewStatus)}</span></div>
       <dl className="admin-status-list"><div><dt>حالة المراجعة</dt><dd>{courseStatusLabel(item.reviewStatus)}</dd></div><div><dt>حالة الإصدار</dt><dd>{courseStatusLabel(item.versionStatus)}</dd></div></dl>
       <button className="destination-action" type="button" onClick={(event) => void openItem(item, event.currentTarget)}>فحص تفاصيل الإصدار</button>
-    </article>)}</div>}
+    </m.article>)}</m.div>}
     </section>
     {selected && <section className="management-panel admin-section admin-review-detail" aria-labelledby="admin-review-detail-title">
       <div className="admin-detail-header"><div><p className="admin-section-kicker">تفاصيل المراجعة</p><h2 id="admin-review-detail-title" tabIndex={-1}>{selected.title} · الإصدار {selected.versionNumber}</h2><p>{selected.description}</p></div><div className="admin-status-group"><span className="admin-status-pill">الإصدار: {courseStatusLabel(selected.versionStatus)}</span><span className={`admin-status-pill ${selected.reviewStatus === 'pending' ? 'is-pending' : selected.reviewStatus === 'approved' ? 'is-approved' : 'is-rejected'}`}>المراجعة: {courseStatusLabel(selected.reviewStatus)}</span></div></div>
@@ -197,5 +199,5 @@ export default function AdminReviewDashboard() {
       <button type="button" className="destination-action secondary admin-close-detail" onClick={closeDetails}>إغلاق التفاصيل</button>
     </section>}
     {(error || notice) && <p role={error ? 'alert' : 'status'} className={error ? 'education-load-error' : 'account-notice is-success'}>{error || notice}</p>}
-  </main>
+  </m.main>
 }

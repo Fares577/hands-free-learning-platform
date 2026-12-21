@@ -11,7 +11,22 @@ type RoleActionSpec = {
 }
 
 function defineWorkspaceActions(role: Extract<AssistiveRole, 'student' | 'teacher' | 'administrator'>, specs: readonly RoleActionSpec[]) {
+  const pageActionIntents: readonly { intent: NonNullable<RoleActionSpec['commandIntent']>; label: string }[] = [
+    { intent: 'scroll-top', label: 'الانتقال إلى أعلى الصفحة' }, { intent: 'scroll-bottom', label: 'الانتقال إلى أسفل الصفحة' },
+    { intent: 'scroll-up', label: 'التمرير لأعلى قليلًا' }, { intent: 'scroll-down', label: 'التمرير لأسفل قليلًا' },
+    { intent: 'scroll-page-up', label: 'التمرير لأعلى كثيرًا' }, { intent: 'scroll-page-down', label: 'التمرير لأسفل كثيرًا' },
+    { intent: 'start-scroll-up', label: 'بدء التمرير لأعلى' }, { intent: 'start-scroll-down', label: 'بدء التمرير لأسفل' }, { intent: 'stop-scroll', label: 'إيقاف التمرير' },
+    { intent: 'activate-named-target', label: 'تفعيل عنصر بالاسم' }, { intent: 'open-named-target', label: 'فتح عنصر بالاسم' },
+    { intent: 'focus-named-field', label: 'الانتقال إلى خانة بالاسم' }, { intent: 'select-named-option', label: 'اختيار عنصر بالاسم' },
+    { intent: 'type-text', label: 'إدخال نص في الخانة الحالية' }, { intent: 'clear-focused-field', label: 'مسح الخانة الحالية' },
+    { intent: 'next-control', label: 'الانتقال إلى العنصر التالي' }, { intent: 'previous-control', label: 'الانتقال إلى العنصر السابق' },
+    { intent: 'close-dialog', label: 'إغلاق النافذة الحالية' }, { intent: 'explain-named-target', label: 'شرح عنصر بالاسم' },
+    { intent: 'choose-first-target', label: 'اختيار العنصر الأول' }, { intent: 'choose-second-target', label: 'اختيار العنصر الثاني' },
+    { intent: 'confirm-voice-action', label: 'تأكيد الإجراء الصوتي' },
+    { intent: 'start-dictation', label: 'بدء الإملاء الصوتي' }, { intent: 'stop-dictation', label: 'إيقاف الإملاء الصوتي' },
+  ]
   const definitions: AssistiveActionDefinition[] = [
+    { id: `${role}.home`, commandIntent: 'home', label: 'الرئيسية', description: 'العودة إلى مدخل مساحة العمل الفعلي للدور الحالي.', roles: [role], pages: [`${role}.workspace`], sources: ['voice'], requiresConfirmation: false },
     {
       id: `${role}.activate-visible-target`, label: 'تفعيل العنصر المركّز',
       description: 'تفعيل عنصر ظاهر ومتاح بعد اكتمال الثبات وتأكيد حركة الرأس للأسفل.',
@@ -39,16 +54,13 @@ function defineWorkspaceActions(role: Extract<AssistiveRole, 'student' | 'teache
       roles: [role], pages: [`${role}.workspace`], sources: workspaceInputs, requiresConfirmation: false,
       isAvailable: (_context, payload) => typeof payload?.sectionId === 'string' && /^[a-z][a-z0-9-]+$/.test(payload.sectionId),
     },
-    {
-      id: `${role}.scroll-top`, commandIntent: 'scroll-top', label: 'الانتقال إلى أعلى الصفحة',
-      description: 'تمرير الصفحة الحالية إلى أعلاها.', roles: [role], pages: [`${role}.workspace`], sources: workspaceInputs,
-      requiresConfirmation: false,
-    },
-    {
-      id: `${role}.scroll-bottom`, commandIntent: 'scroll-bottom', label: 'الانتقال إلى أسفل الصفحة',
-      description: 'تمرير الصفحة الحالية إلى أسفلها.', roles: [role], pages: [`${role}.workspace`], sources: workspaceInputs,
-      requiresConfirmation: false,
-    },
+    ...pageActionIntents.map(({ intent, label }) => ({
+      id: `${role}.page.${intent}`, commandIntent: intent, label,
+      description: `تنفيذ أمر الصفحة الحالي «${label}» داخل نطاق الدور الحالي.`,
+      roles: [role], pages: [`${role}.workspace`], sources: ['voice'] as const, requiresConfirmation: false,
+    })),
+    { id: `${role}.help`, commandIntent: 'help', label: 'مساعدة التحكم الصوتي', description: 'عرض طريقة استخدام التحكم الصوتي والأوامر المسجلة للدور الحالي.', roles: [role], pages: [`${role}.workspace`], sources: ['voice'], requiresConfirmation: false },
+    { id: `${role}.available-commands`, commandIntent: 'available-commands', label: 'عرض الأوامر المتاحة', description: 'قراءة قائمة الأوامر المرتبطة بمعالجات فعالة في مساحة العمل الحالية.', roles: [role], pages: [`${role}.workspace`], sources: ['voice'], requiresConfirmation: false },
     ...specs.map((spec) => ({
       ...spec,
       roles: [role],
@@ -62,8 +74,18 @@ function defineWorkspaceActions(role: Extract<AssistiveRole, 'student' | 'teache
 
 export const STUDENT_ASSISTIVE_ACTIONS = defineWorkspaceActions('student', [
   { id: 'student.open-courses', commandIntent: 'courses', label: 'فتح مقرراتي', description: 'عرض قائمة المقررات المتاحة للطالب.' },
+  { id: 'student.open-progress', commandIntent: 'progress', label: 'عرض تقدم المقررات', description: 'عرض ملخص التقدم المحفوظ للمقررات الظاهرة للطالب.' },
   { id: 'student.open-invitations', commandIntent: 'open-invitations', label: 'فتح الدعوات', description: 'الانتقال إلى دعوات الصفوف الظاهرة للطالب.' },
   { id: 'student.open-assessments', commandIntent: 'open-exams', label: 'فتح التقييمات', description: 'عرض التقييمات المنشورة المتاحة للطالب.' },
+  { id: 'student.open-first-course', commandIntent: 'open-first-course', label: 'فتح المقرر الأول', description: 'فتح أول مقرر ظاهر في قائمة مقررات الطالب.' },
+  { id: 'student.open-second-course', commandIntent: 'open-second-course', label: 'فتح المقرر الثاني', description: 'فتح ثاني مقرر ظاهر في قائمة مقررات الطالب.' },
+  { id: 'student.open-third-course', commandIntent: 'open-third-course', label: 'فتح المقرر الثالث', description: 'فتح ثالث مقرر ظاهر في قائمة مقررات الطالب.' },
+  { id: 'student.back-to-courses', commandIntent: 'back-to-courses', label: 'العودة إلى المقررات', description: 'العودة مباشرة إلى قائمة مقررات الطالب.' },
+  { id: 'student.open-first-lesson', commandIntent: 'open-first-lesson', label: 'فتح الدرس الأول', description: 'فتح أول درس ظاهر في المقرر الحالي.' },
+  { id: 'student.next-lesson', commandIntent: 'next-lesson', label: 'فتح الدرس التالي', description: 'فتح الدرس التالي ضمن ترتيب دروس المقرر الحالي.' },
+  { id: 'student.previous-lesson', commandIntent: 'previous-lesson', label: 'فتح الدرس السابق', description: 'فتح الدرس السابق ضمن ترتيب دروس المقرر الحالي.' },
+  { id: 'student.request-finish-lesson', commandIntent: 'request-finish-lesson', label: 'طلب إنهاء الدرس', description: 'إظهار تأكيد قبل حفظ إكمال الدرس.' },
+  { id: 'student.confirm-finish-lesson', commandIntent: 'confirm-finish-lesson', label: 'تأكيد إنهاء الدرس', description: 'حفظ إكمال الدرس بعد ظهور التأكيد.' },
   { id: 'student.next-question', commandIntent: 'next-question', label: 'السؤال التالي', description: 'الانتقال إلى السؤال التالي الظاهر في المحاولة الحالية.' },
   { id: 'student.previous-question', commandIntent: 'previous-question', label: 'السؤال السابق', description: 'العودة إلى السؤال السابق الظاهر في المحاولة الحالية.' },
   { id: 'student.answer-first', commandIntent: 'answer-first', label: 'اختيار الإجابة الأولى', description: 'اختيار أول إجابة ظاهرة للسؤال الحالي.' },
@@ -71,7 +93,7 @@ export const STUDENT_ASSISTIVE_ACTIONS = defineWorkspaceActions('student', [
   { id: 'student.answer-third', commandIntent: 'answer-third', label: 'اختيار الإجابة الثالثة', description: 'اختيار ثالث إجابة ظاهرة للسؤال الحالي.' },
   { id: 'student.request-submit-exam', commandIntent: 'request-submit-exam', label: 'طلب تسليم الاختبار', description: 'فتح تأكيد التسليم داخل صفحة المحاولة.' },
   { id: 'student.confirm-submit-exam', commandIntent: 'confirm-submit-exam', label: 'تأكيد تسليم الاختبار', description: 'تأكيد التسليم بعد ظهور رسالة التأكيد داخل الصفحة.' },
-  { id: 'student.cancel-submit-exam', commandIntent: 'cancel', label: 'إلغاء تأكيد التسليم', description: 'إغلاق تأكيد التسليم الظاهر دون إرسال المحاولة.' },
+  { id: 'student.cancel-submit-exam', commandIntent: 'cancel', label: 'إلغاء التأكيد الحالي', description: 'إغلاق تأكيد إكمال الدرس أو تسليم الاختبار الظاهر دون حفظ الإجراء.' },
   {
     id: 'student.open-course-by-name', commandIntent: 'open-course-by-name', label: 'فتح مقرر بالاسم',
     description: 'فتح مقرر ظاهر اسمه بوضوح في قائمة مقررات الطالب.',

@@ -1,17 +1,26 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import http from 'node:http'
 import { once } from 'node:events'
+import { assertDisposableLocalServiceUrl, getDisposableEnvironmentOptions, getInheritedLocalEnvironment, resolveDisposableSupabaseTestWorkdir, SUPABASE_CLI_VERSION } from './disposableSupabaseTestEnv.mjs'
 
+const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const disposableOptions = getDisposableEnvironmentOptions(process.env)
+const testWorkdir = await resolveDisposableSupabaseTestWorkdir(process.env.SUPABASE_TEST_WORKDIR, repositoryRoot, {
+  environment: process.env,
+  ...disposableOptions,
+})
+assert.equal(realpathSync(process.cwd()).toLowerCase(), testWorkdir.toLowerCase(), 'Storage fixtures must run from their verified isolated workdir')
 const baseUrl = process.env.SUPABASE_URL
 const anonKey = process.env.SUPABASE_ANON_KEY
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 assert.ok(baseUrl && anonKey && serviceKey, 'Set local SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY in the invoking process')
-assert.match(baseUrl, /^http:\/\/(localhost|127\.0\.0\.1):\d+$/, 'This suite only permits a local Supabase URL')
+assertDisposableLocalServiceUrl(baseUrl, disposableOptions.ports.api, 'Storage API URL')
 
 const prefix = randomUUID()
 const teacherEmail = `storage-teacher-${prefix}@local.invalid`
@@ -64,7 +73,14 @@ function runSql(sql) {
   const file = join(dir, 'fixture.sql')
   writeFileSync(file, sql, 'utf8')
   try {
-    return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `& npx.cmd supabase db query --file '${file}' --output-format json`], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const localCliEnv = { ...getInheritedLocalEnvironment(process.env), SUPABASE_TELEMETRY_DISABLED: '1' }
+    const cliExecutable = process.env.SUPABASE_CLI_EXECUTABLE?.trim()
+    if (cliExecutable) {
+      return execFileSync(cliExecutable, ['db', 'query', '--file', file, '--output-format', 'json'], {
+        encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: testWorkdir, env: localCliEnv,
+      })
+    }
+    return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `& npx.cmd --yes supabase@${SUPABASE_CLI_VERSION} db query --file '${file}' --output-format json`], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: testWorkdir, env: localCliEnv })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -161,9 +177,14 @@ end $$;`
 
 try {
   const bucketQuery = runSql("select id,public,file_size_limit,allowed_mime_types from storage.buckets where id in ('lesson-documents','lesson-media') order by id;")
-  const bucketResult = bucketQuery.match(/\{\s*"boundary"[\s\S]*?\n\}/)?.[0]
-  assert.ok(bucketResult, 'Could not parse local bucket configuration query output')
-  const buckets = JSON.parse(bucketResult).rows
+  let bucketPayload
+  try {
+    bucketPayload = JSON.parse(bucketQuery.trim())
+  } catch {
+    assert.fail('Could not parse local bucket configuration query JSON output')
+  }
+  const buckets = Array.isArray(bucketPayload) ? bucketPayload : bucketPayload?.rows
+  assert.ok(Array.isArray(buckets), 'Local bucket configuration query did not return a row array')
   assert.deepEqual(buckets.map(({ id, public: isPublic, file_size_limit }) => [id, isPublic, Number(file_size_limit)]), [
     ['lesson-documents', false, 104857600], ['lesson-media', false, 524288000],
   ])

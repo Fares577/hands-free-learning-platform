@@ -123,6 +123,26 @@ test('central registry includes help, available commands, back, and cancel actio
   }
 })
 
+test('student course and lesson workflow phrases resolve to their distinct production actions', () => {
+  for (const [phrase, intent] of [
+    ['افتح أول مقرر', 'open-first-course'], ['افتح ثاني مقرر', 'open-second-course'], ['افتح ثالث مقرر', 'open-third-course'],
+    ['ارجع للمقررات', 'back-to-courses'], ['افتح الدرس الأول', 'open-first-lesson'],
+    ['الدرس التالي', 'next-lesson'], ['الدرس السابق', 'previous-lesson'],
+    ['أنهي الدرس', 'request-finish-lesson'], ['أكد إنهاء الدرس', 'confirm-finish-lesson'],
+  ]) {
+    const result = interpretCommand(phrase)
+    assert.equal(result.status, 'recognized', phrase)
+    if (result.status === 'recognized') assert.equal(result.intent, intent, phrase)
+  }
+})
+
+test('neighboring course and lesson phrases are not confused with each other', () => {
+  assert.equal(interpretCommand('افتح المقرر الثاني').intent, 'open-second-course')
+  assert.equal(interpretCommand('افتح الدرس التالي').intent, 'next-lesson')
+  assert.equal(interpretCommand('أكد إنهاء الدرس').intent, 'confirm-finish-lesson')
+  assert.notEqual(interpretCommand('افتح الدرس الثاني').intent, 'open-second-course')
+})
+
 test('negated navigation, stop, and cancel are not executed', () => {
   for (const phrase of ['ما تفتحش الرئيسية', 'ما توقفش الاستماع', 'مش عايز ألغي الاختيار']) {
     assert.equal(interpretCommand(phrase).status, 'unknown', phrase)

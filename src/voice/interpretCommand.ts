@@ -4,7 +4,7 @@ export type VoiceIntent = CommandIntent
 export type NavigationIntent = Extract<VoiceIntent, 'home' | 'courses' | 'schedule' | 'progress' | 'control-center'>
 
 export type CommandInterpretation =
-  | { status: 'recognized'; intent: VoiceIntent; intentLabel: string; matchedPhrase: string }
+  | { status: 'recognized'; intent: VoiceIntent; intentLabel: string; matchedPhrase: string; argument?: string }
   | { status: 'ambiguous'; candidates: NavigationIntent[]; message: string }
   | { status: 'unknown'; message: string }
 
@@ -126,14 +126,18 @@ export function interpretCommand(transcript: string): CommandInterpretation {
   if (!normalized) return { status: 'unknown', message: UNKNOWN_MESSAGE }
   const tokens = tokenize(normalized)
   const exactIntent = exactPhraseIndex.get(normalized)
-  const informationalQuestion = exactIntent === 'available-commands' && normalized.startsWith('ما هي ')
+  if (exactIntent === 'stop-scroll') {
+    return { status: 'recognized', intent: exactIntent, intentLabel: INTENT_LABELS[exactIntent], matchedPhrase: normalized }
+  }
+  const informationalQuestion = (exactIntent === 'available-commands' && normalized.startsWith('ما هي '))
+    || normalized === normalizeArabic('ما وصف') || normalized.startsWith(`${normalizeArabic('ما وصف')} `)
 
   // A negated utterance is never treated as an instruction. This also prevents a negated stop
   // phrase from stopping the session or allowing a second clause to trigger navigation.
   if (isNegated(tokens) && !informationalQuestion) return { status: 'unknown', message: 'الأمر منفي أو غير واضح، لذلك لم أنفّذ أي إجراء. أعد صياغته من فضلك.' }
 
   // Stop is checked first so a combined stop + navigation utterance can never navigate instead.
-  if (isStopCommand(normalized, tokens)) {
+  if (isStopCommand(normalized, tokens) && exactIntent !== 'stop-dictation') {
     return { status: 'recognized', intent: 'stop-listening', intentLabel: INTENT_LABELS['stop-listening'], matchedPhrase: normalized }
   }
 
@@ -143,7 +147,9 @@ export function interpretCommand(transcript: string): CommandInterpretation {
 
   const prefixedCommand = prefixedCommandPhrases.find(({ prefix }) => normalized.startsWith(`${prefix} `))
   if (prefixedCommand) {
-    return { status: 'recognized', intent: prefixedCommand.intent, intentLabel: INTENT_LABELS[prefixedCommand.intent], matchedPhrase: normalized }
+    const prefixWordCount = prefixedCommand.prefix.split(' ').length
+    const argument = normalized.split(' ').slice(prefixWordCount).join(' ')
+    return { status: 'recognized', intent: prefixedCommand.intent, intentLabel: INTENT_LABELS[prefixedCommand.intent], matchedPhrase: normalized, argument }
   }
 
   const candidates = candidateIntents(tokens)

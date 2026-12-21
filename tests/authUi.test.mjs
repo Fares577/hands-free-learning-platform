@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { readTeacherApplicationForm } from '../src/auth/teacherApplicationForm.ts'
 
 const ui = readFileSync(new URL('../src/auth/AuthApp.tsx', import.meta.url), 'utf8')
 const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
@@ -8,6 +9,23 @@ const demo = readFileSync(new URL('../src/demo.tsx', import.meta.url), 'utf8')
 const demoHtml = readFileSync(new URL('../demo.html', import.meta.url), 'utf8')
 const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 const service = readFileSync(new URL('../src/auth/authService.ts', import.meta.url), 'utf8')
+
+test('teacher application forms read the exact subject and qualifications payload', () => {
+  const formData = new FormData()
+  formData.set('subject', 'الرياضيات')
+  formData.set('qualifications', 'خبرة تدريس لمدة خمس سنوات')
+  assert.deepEqual(readTeacherApplicationForm(formData), {
+    subject: 'الرياضيات',
+    qualifications: 'خبرة تدريس لمدة خمس سنوات',
+  })
+})
+
+test('teacher application and resubmission controls use matching labels and stable form fields', () => {
+  assert.match(ui, /id="account-form" className="account-form application-form"/)
+  assert.match(ui, /<label htmlFor="qualifications">[\s\S]*?<textarea id="qualifications" name="qualifications"/)
+  assert.match(ui, /<label htmlFor="resubmit-qualifications">[\s\S]*?<textarea id="resubmit-qualifications" name="qualifications"/)
+  assert.match(ui, /onSubmit=\{\(event\) => handleTeacherApplication\(event, true\)\}/)
+})
 
 test('account forms bind visible labels and announce errors and status updates', () => {
   assert.match(ui, /<label htmlFor=\{id\}>\{label\}<\/label>/)
@@ -35,7 +53,7 @@ test('email verification and reset screens use the existing Auth service', () =>
 
 test('protected account screens rely on the database snapshot and AAL2, not local role selection', () => {
   assert.match(ui, /authService\.getAccountSnapshot\(\)/)
-  assert.match(ui, /resolveAccountDestination\(snapshot\.roles/)
+  assert.match(ui, /resolveAccountRoute\(pathname, snapshot\.roles/)
   assert.match(ui, /assurance\.currentLevel === 'aal2'/)
   assert.match(ui, /getMfaAssurance\(\)/)
   assert.match(ui, /onAuthStateChange\(/)
